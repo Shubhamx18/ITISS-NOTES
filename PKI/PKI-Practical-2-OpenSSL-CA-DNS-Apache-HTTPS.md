@@ -1,12 +1,20 @@
 # Site Security with OpenSSL: Root CA → Sub CA → HTTPS Website
 
 Site: `https://www.boomshakalaka.in`
-Server: Ubuntu `192.168.142.142` (CA + DNS + Apache), logged in as `root`
+Server: Ubuntu `192.168.142.142` (CA + DNS + Apache), logged in as normal user `shubham`
 Client: Windows 11
 
 ```
 rootCA11 ──signs──► subCA11 ──signs──► www.boomshakalaka.in
 ```
+
+**Rules for this guide**
+
+- Steps 1–5 (certificates) run as `shubham` in `~/pKI`. No `sudo` needed.
+- Steps 6–8 change system files, so they use `sudo`.
+- Do not use `sudo -i` or `su`: `~/pKI` would become `/root/pKI` and the files would not be found.
+- `sudo` does not apply to `>` and `>>`, so files in `/etc` are written with `sudo tee`.
+- Type website names as plain text: `www.boomshakalaka.in` (not as a link).
 
 ---
 
@@ -157,16 +165,17 @@ Expected: `certs/boomshakalaka.crt: OK`, `Issuer: CN = subCA11`, `DNS:www.boomsh
 
 ---
 
-## Step 6: DNS with BIND9 (Ubuntu)
+## Step 6: DNS with BIND9 (Ubuntu, uses sudo)
 
 **What we do:** make the site name point to the server IP.
 
 ```bash
 # install the DNS server and the dig tool
-apt update && apt install bind9 dnsutils -y
+sudo apt update
+sudo apt install bind9 dnsutils -y
 
 # zone file: www.boomshakalaka.in = 192.168.142.142
-cat > /etc/bind/db.boomshakalaka.in <<'EOF'
+sudo tee /etc/bind/db.boomshakalaka.in > /dev/null <<'EOF'
 $TTL    604800
 @   IN  SOA ns.boomshakalaka.in. root.boomshakalaka.in. (
             2          ; Serial
@@ -182,7 +191,7 @@ www  IN  A     192.168.142.142
 EOF
 
 # tell BIND to use this zone file (run this only once, or the zone is added twice)
-cat >> /etc/bind/named.conf.local <<'EOF'
+sudo tee -a /etc/bind/named.conf.local > /dev/null <<'EOF'
 zone "boomshakalaka.in" {
     type master;
     file "/etc/bind/db.boomshakalaka.in";
@@ -190,11 +199,11 @@ zone "boomshakalaka.in" {
 EOF
 
 # check the config and the zone file for mistakes
-named-checkconf
-named-checkzone boomshakalaka.in /etc/bind/db.boomshakalaka.in
+sudo named-checkconf
+sudo named-checkzone boomshakalaka.in /etc/bind/db.boomshakalaka.in
 
 # start the DNS server
-systemctl restart bind9
+sudo systemctl restart bind9
 
 # ask our DNS for the site name
 dig @192.168.142.142 www.boomshakalaka.in
@@ -204,26 +213,26 @@ Expected: `OK`, and `192.168.142.142` in the ANSWER section.
 
 ---
 
-## Step 7: Apache HTTPS (Ubuntu)
+## Step 7: Apache HTTPS (Ubuntu, uses sudo)
 
 **What we do:** install Apache, copy the files, create the HTTPS site, enable it.
 
 ```bash
 # install the web server
-apt install apache2 -y
+sudo apt install apache2 -y
 
 # copy only the needed files to a safe system folder
-mkdir -p /etc/ssl/boomshakalaka
-cp ~/pKI/web/certs/fullchain.crt       /etc/ssl/boomshakalaka/
-cp ~/pKI/web/private/boomshakalaka.key /etc/ssl/boomshakalaka/
+sudo mkdir -p /etc/ssl/boomshakalaka
+sudo cp ~/pKI/web/certs/fullchain.crt       /etc/ssl/boomshakalaka/
+sudo cp ~/pKI/web/private/boomshakalaka.key /etc/ssl/boomshakalaka/
 
 # certificate readable by all, private key readable only by root
-chown root:root /etc/ssl/boomshakalaka/*
-chmod 644 /etc/ssl/boomshakalaka/fullchain.crt
-chmod 600 /etc/ssl/boomshakalaka/boomshakalaka.key
+sudo chown root:root /etc/ssl/boomshakalaka/fullchain.crt /etc/ssl/boomshakalaka/boomshakalaka.key
+sudo chmod 644 /etc/ssl/boomshakalaka/fullchain.crt
+sudo chmod 600 /etc/ssl/boomshakalaka/boomshakalaka.key
 
 # HTTPS site file: port 443, SSL on, certificate = fullchain, key = private key
-cat > /etc/apache2/sites-available/boomshakalaka-ssl.conf <<'EOF'
+sudo tee /etc/apache2/sites-available/boomshakalaka-ssl.conf > /dev/null <<'EOF'
 <VirtualHost *:443>
     ServerName www.boomshakalaka.in
     DocumentRoot /var/www/html
@@ -235,27 +244,27 @@ cat > /etc/apache2/sites-available/boomshakalaka-ssl.conf <<'EOF'
 EOF
 
 # home page of the site
-echo "<h1>Welcome to boomshakalaka.in</h1>" > /var/www/html/index.html
+echo "<h1>Welcome to boomshakalaka.in</h1>" | sudo tee /var/www/html/index.html > /dev/null
 
 # turn on SSL module and our site
-a2enmod ssl
-a2ensite boomshakalaka-ssl
+sudo a2enmod ssl
+sudo a2ensite boomshakalaka-ssl
 
 # check the config: must say Syntax OK
-apache2ctl configtest
+sudo apache2ctl configtest
 
 # restart Apache and confirm it is listening on port 443
-systemctl restart apache2
-ss -tlnp | grep 443
+sudo systemctl restart apache2
+sudo ss -tlnp | grep 443
 
 # open the firewall: HTTPS, DNS, SSH (SSH is needed for scp in Step 8)
-# if "ufw status" says inactive, there is no firewall and these do nothing
-ufw allow 443/tcp
-ufw allow 53
-ufw allow 22/tcp
+# if "sudo ufw status" says inactive, there is no firewall and these do nothing
+sudo ufw allow 443/tcp
+sudo ufw allow 53
+sudo ufw allow 22/tcp
 ```
 
-Test on Ubuntu:
+Test on Ubuntu (no sudo):
 
 ```bash
 # connect to our own site and check the certificate chain
@@ -275,11 +284,10 @@ Ubuntu:
 
 ```bash
 # scp needs the SSH server running
-apt install openssh-server -y
+sudo apt install openssh-server -y
 
-# put the root certificate where the normal user can read it
-cp ~/pKI/rootca/certs/rootCA11.crt /home/shubham/
-chown shubham:shubham /home/shubham/rootCA11.crt
+# put the root certificate in your home folder (you own it, so no sudo needed)
+cp ~/pKI/rootca/certs/rootCA11.crt ~/rootCA11.crt
 ```
 
 Windows PowerShell:
@@ -365,11 +373,13 @@ rootCA11
 
 | Error | Fix |
 |---|---|
-| `No such file or directory` | Run the command in the folder shown in the step |
+| `No such file or directory` (in `~/pKI`) | Run the command in the folder shown in the step |
+| `No such file or directory` for `/etc/bind/...` or `named-checkzone`, `dig` | BIND is not installed yet: run `sudo apt install bind9 dnsutils -y` first |
+| `Permission denied`, `Could not open lock file`, `Interactive authentication required` | Put `sudo` in front of the command (Steps 6–8) |
 | Verify fails (`error 18` / `error 20`) | Use `-untrusted` with the sub CA; each certificate needs a different CN |
 | `ERR_CERT_AUTHORITY_INVALID` | Trust `rootCA11.crt` (Step 9); use `fullchain.crt` in `SSLCertificateFile` |
-| `ERR_CERT_COMMON_NAME_INVALID` | Add the name to the SAN in `server_ext.cnf`, re-sign, rebuild `fullchain.crt`, restart Apache |
+| `ERR_CERT_COMMON_NAME_INVALID` | Add the name to the SAN in `server_ext.cnf`, re-sign, rebuild `fullchain.crt`, copy it again to `/etc/ssl/boomshakalaka/`, restart Apache |
 | `ERR_NAME_NOT_RESOLVED` | Redo Step 10; `ipconfig /flushdns` |
-| Connection refused | `ss -tlnp \| grep 443`; `ufw allow 443/tcp` |
-| `scp` connection refused / timed out | `apt install openssh-server -y`; `ufw allow 22/tcp` |
+| Connection refused | `sudo ss -tlnp \| grep 443`; `sudo ufw allow 443/tcp` |
+| `scp` connection refused / timed out | `sudo apt install openssh-server -y`; `sudo ufw allow 22/tcp` |
 | curl: `CRYPT_E_NO_REVOCATION_CHECK` | Add `--ssl-revoke-best-effort` to the curl command |
