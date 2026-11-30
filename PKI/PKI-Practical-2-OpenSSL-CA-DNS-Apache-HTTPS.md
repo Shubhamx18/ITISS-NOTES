@@ -1,7 +1,7 @@
 # Site Security with OpenSSL: Root CA → Sub CA → HTTPS Website
 
 Site: `https://www.boomshakalaka.in`
-Server: Ubuntu `192.168.142.142` (CA + DNS + Apache), logged in as normal user `shubham`
+Server: Linux `192.168.142.142` (CA + DNS + Apache), logged in as normal user `shubham`
 Client: Windows 11
 
 ```
@@ -18,7 +18,7 @@ rootCA11 ──signs──► subCA11 ──signs──► www.boomshakalaka.in
 
 ---
 
-## Step 1: Folder structure (Ubuntu)
+## Step 1: Folder structure (Server)
 
 **What we do:** make separate folders for Root CA, Sub CA and website.
 
@@ -35,7 +35,7 @@ ls -R ~/pKI
 
 ---
 
-## Step 2: Root CA (Ubuntu)
+## Step 2: Root CA (Server)
 
 **What we do:** make the root key, then a self-signed root certificate (10 years).
 
@@ -62,7 +62,7 @@ openssl x509 -in certs/rootCA11.crt -noout -subject -issuer -dates
 
 ---
 
-## Step 3: Sub CA (Ubuntu)
+## Step 3: Sub CA (Server)
 
 **What we do:** make the sub CA key and request; the Root CA signs it (5 years).
 
@@ -101,7 +101,7 @@ Expected: `certs/subCA11.crt: OK`
 
 ---
 
-## Step 4: Website certificate (Ubuntu)
+## Step 4: Website certificate (Server)
 
 **What we do:** make the website key and request; the Sub CA signs it (1 year). The site name goes in the SAN.
 
@@ -140,7 +140,7 @@ openssl x509 -req -in csr/boomshakalaka.csr \
 
 ---
 
-## Step 5: Fullchain and verify (Ubuntu)
+## Step 5: Fullchain and verify (Server)
 
 **What we do:** join server + sub certificate for Apache; verify the chain.
 
@@ -165,17 +165,16 @@ Expected: `certs/boomshakalaka.crt: OK`, `Issuer: CN = subCA11`, `DNS:www.boomsh
 
 ---
 
-## Step 6: DNS with BIND9 (Ubuntu, uses sudo)
+## Step 6: DNS with BIND (Server, uses sudo)
 
 **What we do:** make the site name point to the server IP.
 
 ```bash
 # install the DNS server and the dig tool
-sudo apt update
-sudo apt install bind9 dnsutils -y
+sudo dnf install -y bind bind-utils
 
 # zone file: www.boomshakalaka.in = 192.168.142.142
-sudo tee /etc/bind/db.boomshakalaka.in > /dev/null <<'EOF'
+sudo tee /var/named/db.boomshakalaka.in > /dev/null <<'EOF'
 $TTL    604800
 @   IN  SOA ns.boomshakalaka.in. root.boomshakalaka.in. (
             2          ; Serial
@@ -190,20 +189,35 @@ ns   IN  A     192.168.142.142
 www  IN  A     192.168.142.142
 EOF
 
+# the DNS service must be able to read the zone file, with the right security label
+sudo chown root:named /var/named/db.boomshakalaka.in
+sudo chmod 640 /var/named/db.boomshakalaka.in
+sudo restorecon -v /var/named/db.boomshakalaka.in
+
+# by default the DNS server listens and answers only on localhost:
+# add the server IP and the local network
+sudo sed -i 's/listen-on port 53 { 127.0.0.1; };/listen-on port 53 { 127.0.0.1; 192.168.142.142; };/' /etc/named.conf
+sudo sed -i 's|allow-query     { localhost; };|allow-query     { localhost; 192.168.142.0/24; };|' /etc/named.conf
+
 # tell BIND to use this zone file (run this only once, or the zone is added twice)
-sudo tee -a /etc/bind/named.conf.local > /dev/null <<'EOF'
+sudo tee -a /etc/named.conf > /dev/null <<'EOF'
+
 zone "boomshakalaka.in" {
     type master;
-    file "/etc/bind/db.boomshakalaka.in";
+    file "db.boomshakalaka.in";
 };
 EOF
 
 # check the config and the zone file for mistakes
 sudo named-checkconf
-sudo named-checkzone boomshakalaka.in /etc/bind/db.boomshakalaka.in
+sudo named-checkzone boomshakalaka.in /var/named/db.boomshakalaka.in
 
-# start the DNS server
-sudo systemctl restart bind9
+# start the DNS server now and at every boot
+sudo systemctl enable --now named
+
+# open DNS in the firewall
+sudo firewall-cmd --permanent --add-service=dns
+sudo firewall-cmd --reload
 
 # ask our DNS for the site name
 dig @192.168.142.142 www.boomshakalaka.in
@@ -213,58 +227,60 @@ Expected: `OK`, and `192.168.142.142` in the ANSWER section.
 
 ---
 
-## Step 7: Apache HTTPS (Ubuntu, uses sudo)
+## Step 7: Apache HTTPS (Server, uses sudo)
 
 **What we do:** install Apache, copy the files, create the HTTPS site, enable it.
 
 ```bash
-# install the web server
-sudo apt install apache2 -y
+# install the web server and its SSL module
+sudo dnf install -y httpd mod_ssl
 
 # copy only the needed files to a safe system folder
-sudo mkdir -p /etc/ssl/boomshakalaka
-sudo cp ~/pKI/web/certs/fullchain.crt       /etc/ssl/boomshakalaka/
-sudo cp ~/pKI/web/private/boomshakalaka.key /etc/ssl/boomshakalaka/
+sudo mkdir -p /etc/pki/boomshakalaka
+sudo cp ~/pKI/web/certs/fullchain.crt       /etc/pki/boomshakalaka/
+sudo cp ~/pKI/web/private/boomshakalaka.key /etc/pki/boomshakalaka/
 
 # certificate readable by all, private key readable only by root
-sudo chown root:root /etc/ssl/boomshakalaka/fullchain.crt /etc/ssl/boomshakalaka/boomshakalaka.key
-sudo chmod 644 /etc/ssl/boomshakalaka/fullchain.crt
-sudo chmod 600 /etc/ssl/boomshakalaka/boomshakalaka.key
+sudo chown root:root /etc/pki/boomshakalaka/fullchain.crt /etc/pki/boomshakalaka/boomshakalaka.key
+sudo chmod 644 /etc/pki/boomshakalaka/fullchain.crt
+sudo chmod 600 /etc/pki/boomshakalaka/boomshakalaka.key
+
+# set the correct security labels so Apache is allowed to read them
+sudo restorecon -Rv /etc/pki/boomshakalaka
 
 # HTTPS site file: port 443, SSL on, certificate = fullchain, key = private key
-sudo tee /etc/apache2/sites-available/boomshakalaka-ssl.conf > /dev/null <<'EOF'
+# (the mod_ssl package already provides "Listen 443", so it is not added here)
+sudo tee /etc/httpd/conf.d/boomshakalaka-ssl.conf > /dev/null <<'EOF'
 <VirtualHost *:443>
     ServerName www.boomshakalaka.in
     DocumentRoot /var/www/html
 
     SSLEngine on
-    SSLCertificateFile    /etc/ssl/boomshakalaka/fullchain.crt
-    SSLCertificateKeyFile /etc/ssl/boomshakalaka/boomshakalaka.key
+    SSLCertificateFile    /etc/pki/boomshakalaka/fullchain.crt
+    SSLCertificateKeyFile /etc/pki/boomshakalaka/boomshakalaka.key
 </VirtualHost>
 EOF
 
 # home page of the site
 echo "<h1>Welcome to boomshakalaka.in</h1>" | sudo tee /var/www/html/index.html > /dev/null
-
-# turn on SSL module and our site
-sudo a2enmod ssl
-sudo a2ensite boomshakalaka-ssl
+sudo restorecon -Rv /var/www/html
 
 # check the config: must say Syntax OK
-sudo apache2ctl configtest
+sudo httpd -t
 
-# restart Apache and confirm it is listening on port 443
-sudo systemctl restart apache2
+# start Apache now and at every boot, then confirm it is listening on port 443
+sudo systemctl enable --now httpd
+sudo systemctl restart httpd
 sudo ss -tlnp | grep 443
 
-# open the firewall: HTTPS, DNS, SSH (SSH is needed for scp in Step 8)
-# if "sudo ufw status" says inactive, there is no firewall and these do nothing
-sudo ufw allow 443/tcp
-sudo ufw allow 53
-sudo ufw allow 22/tcp
+# open the firewall: HTTPS and SSH (SSH is needed for scp in Step 8)
+sudo firewall-cmd --permanent --add-service=https
+sudo firewall-cmd --permanent --add-service=ssh
+sudo firewall-cmd --reload
+sudo firewall-cmd --list-services
 ```
 
-Test on Ubuntu (no sudo):
+Test on the server (no sudo):
 
 ```bash
 # connect to our own site and check the certificate chain
@@ -280,11 +296,12 @@ Expected: `Verify return code: 0 (ok)`
 
 **What we do:** copy only `rootCA11.crt` to Windows. Private keys never leave the server.
 
-Ubuntu:
+Server:
 
 ```bash
 # scp needs the SSH server running
-sudo apt install openssh-server -y
+sudo dnf install -y openssh-server
+sudo systemctl enable --now sshd
 
 # put the root certificate in your home folder (you own it, so no sudo needed)
 cp ~/pKI/rootca/certs/rootCA11.crt ~/rootCA11.crt
@@ -333,7 +350,7 @@ Add-Content -Path C:\Windows\System32\drivers\etc\hosts -Value "192.168.142.142 
 ipconfig /flushdns
 ```
 
-Option B, use BIND9 as DNS: `Win + R` → `ncpa.cpl` → adapter → Properties → IPv4 → Properties → Preferred DNS `192.168.142.142` → `ipconfig /flushdns`.
+Option B, use BIND as DNS: `Win + R` → `ncpa.cpl` → adapter → Properties → IPv4 → Properties → Preferred DNS `192.168.142.142` → `ipconfig /flushdns`.
 
 Check:
 
@@ -374,12 +391,14 @@ rootCA11
 | Error | Fix |
 |---|---|
 | `No such file or directory` (in `~/pKI`) | Run the command in the folder shown in the step |
-| `No such file or directory` for `/etc/bind/...` or `named-checkzone`, `dig` | BIND is not installed yet: run `sudo apt install bind9 dnsutils -y` first |
-| `Permission denied`, `Could not open lock file`, `Interactive authentication required` | Put `sudo` in front of the command (Steps 6–8) |
+| `command not found` for `named-checkzone`, `dig` | BIND is not installed yet: run `sudo dnf install -y bind bind-utils` first |
+| `Permission denied`, `Interactive authentication required` | Put `sudo` in front of the command (Steps 6–8) |
 | Verify fails (`error 18` / `error 20`) | Use `-untrusted` with the sub CA; each certificate needs a different CN |
 | `ERR_CERT_AUTHORITY_INVALID` | Trust `rootCA11.crt` (Step 9); use `fullchain.crt` in `SSLCertificateFile` |
-| `ERR_CERT_COMMON_NAME_INVALID` | Add the name to the SAN in `server_ext.cnf`, re-sign, rebuild `fullchain.crt`, copy it again to `/etc/ssl/boomshakalaka/`, restart Apache |
+| `ERR_CERT_COMMON_NAME_INVALID` | Add the name to the SAN in `server_ext.cnf`, re-sign, rebuild `fullchain.crt`, copy it again to `/etc/pki/boomshakalaka/`, restart Apache |
 | `ERR_NAME_NOT_RESOLVED` | Redo Step 10; `ipconfig /flushdns` |
-| Connection refused | `sudo ss -tlnp \| grep 443`; `sudo ufw allow 443/tcp` |
-| `scp` connection refused / timed out | `sudo apt install openssh-server -y`; `sudo ufw allow 22/tcp` |
+| `dig` times out or is refused | Check `listen-on` and `allow-query` in `/etc/named.conf`; `sudo firewall-cmd --list-services` must show `dns` |
+| Apache fails to start or cannot read the key/cert | `sudo restorecon -Rv /etc/pki/boomshakalaka`; check `sudo journalctl -u httpd` and `sudo ausearch -m avc -ts recent` |
+| Connection refused | `sudo ss -tlnp \| grep 443`; `sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload` |
+| `scp` connection refused / timed out | `sudo dnf install -y openssh-server`; `sudo systemctl enable --now sshd`; allow `ssh` in firewalld |
 | curl: `CRYPT_E_NO_REVOCATION_CHECK` | Add `--ssl-revoke-best-effort` to the curl command |
