@@ -69,7 +69,7 @@ openssl genrsa -out private/subCA11.key 2048
 openssl req -new -key private/subCA11.key -out csr/subCA11.csr \
   -subj "/C=IN/ST=MH/L=Pune/O=CDAC/OU=ACTS/CN=subCA11"
 
-# extension file: tells the sub CA is a CA, but cannot make more CAs (pathlen:0)
+# extension file: the sub CA is a CA, but cannot make more CAs (pathlen:0)
 cat > subca_ext.cnf <<'EOF'
 basicConstraints=critical,CA:TRUE,pathlen:0
 keyUsage=critical,keyCertSign,cRLSign
@@ -181,7 +181,7 @@ ns   IN  A     192.168.142.142
 www  IN  A     192.168.142.142
 EOF
 
-# tell BIND to use this zone file
+# tell BIND to use this zone file (run this only once, or the zone is added twice)
 cat >> /etc/bind/named.conf.local <<'EOF'
 zone "boomshakalaka.in" {
     type master;
@@ -248,9 +248,11 @@ apache2ctl configtest
 systemctl restart apache2
 ss -tlnp | grep 443
 
-# open the firewall for HTTPS and DNS
+# open the firewall: HTTPS, DNS, SSH (SSH is needed for scp in Step 8)
+# if "ufw status" says inactive, there is no firewall and these do nothing
 ufw allow 443/tcp
 ufw allow 53
+ufw allow 22/tcp
 ```
 
 Test on Ubuntu:
@@ -272,6 +274,9 @@ Expected: `Verify return code: 0 (ok)`
 Ubuntu:
 
 ```bash
+# scp needs the SSH server running
+apt install openssh-server -y
+
 # put the root certificate where the normal user can read it
 cp ~/pKI/rootca/certs/rootCA11.crt /home/shubham/
 chown shubham:shubham /home/shubham/rootCA11.crt
@@ -339,8 +344,9 @@ ping www.boomshakalaka.in
 # port 443 must be reachable: TcpTestSucceeded : True
 Test-NetConnection www.boomshakalaka.in -Port 443
 
-# must say: SSL certificate verify ok, and show the welcome page
-curl.exe -v https://www.boomshakalaka.in
+# must show the welcome page
+# --ssl-revoke-best-effort is needed because our certificates have no revocation (CRL) address
+curl.exe -v --ssl-revoke-best-effort https://www.boomshakalaka.in
 ```
 
 Browser (restart it first): open `https://www.boomshakalaka.in`
@@ -360,8 +366,10 @@ rootCA11
 | Error | Fix |
 |---|---|
 | `No such file or directory` | Run the command in the folder shown in the step |
-| Verify fails (`error 18` / `error 20`) | Each certificate needs a different CN |
-| `ERR_CERT_AUTHORITY_INVALID` | Trust `rootCA11.crt`; use `fullchain.crt` in `SSLCertificateFile` |
+| Verify fails (`error 18` / `error 20`) | Use `-untrusted` with the sub CA; each certificate needs a different CN |
+| `ERR_CERT_AUTHORITY_INVALID` | Trust `rootCA11.crt` (Step 9); use `fullchain.crt` in `SSLCertificateFile` |
 | `ERR_CERT_COMMON_NAME_INVALID` | Add the name to the SAN in `server_ext.cnf`, re-sign, rebuild `fullchain.crt`, restart Apache |
 | `ERR_NAME_NOT_RESOLVED` | Redo Step 10; `ipconfig /flushdns` |
 | Connection refused | `ss -tlnp \| grep 443`; `ufw allow 443/tcp` |
+| `scp` connection refused / timed out | `apt install openssh-server -y`; `ufw allow 22/tcp` |
+| curl: `CRYPT_E_NO_REVOCATION_CHECK` | Add `--ssl-revoke-best-effort` to the curl command |
