@@ -2,7 +2,6 @@
 
 Site: `https://www.boomshakalaka.in`
 Server: Linux `192.168.142.142` (`shubham`)
-Client: Windows 11
 
 ```
 rootCA11 ──signs──► subCA11 ──signs──► www.boomshakalaka.in
@@ -261,70 +260,47 @@ sudo systemctl enable --now httpd
 sudo systemctl restart httpd
 sudo ss -tlnp | grep 443
 
-# allow HTTPS and SSH in firewall
+# allow HTTPS in firewall
 sudo firewall-cmd --permanent --add-service=https
-sudo firewall-cmd --permanent --add-service=ssh
 sudo firewall-cmd --reload
 
-# test TLS handshake locally on server (Expected: Verify return code: 0 (ok))
+# test TLS handshake on server (Expected: Verify return code: 0 (ok))
 openssl s_client -connect 192.168.142.142:443 -servername www.boomshakalaka.in \
   -CAfile ~/pKI/rootca/certs/rootCA11.crt </dev/null 2>/dev/null | grep -E "subject|issuer|Verify return code"
 ```
 
 ---
 
-## Step 8: Copy Root CA to Windows
-
-**On Server:**
+## Step 8: Trust Root CA on Server
 
 ```bash
-# ensure SSH service is running for scp
-sudo dnf install -y openssh-server
-sudo systemctl enable --now sshd
-
-# copy root certificate to home directory
-cp ~/pKI/rootca/certs/rootCA11.crt ~/rootCA11.crt
-```
-
-**On Windows (PowerShell):**
-
-```powershell
-# download rootCA11.crt to Windows Downloads folder
-scp shubham@192.168.142.142:/home/shubham/rootCA11.crt $env:USERPROFILE\Downloads\
+# copy root certificate to system trust anchors and update trust store
+sudo cp ~/pKI/rootca/certs/rootCA11.crt /etc/pki/ca-trust/source/anchors/
+sudo update-ca-trust
 ```
 
 ---
 
-## Step 9: Trust Root CA on Windows (PowerShell as Admin)
+## Step 9: Name Resolution on Server
 
-```powershell
-# import rootCA11.crt into Windows Trusted Root Certification Authorities
-certutil -addstore -f "Root" "$env:USERPROFILE\Downloads\rootCA11.crt"
+```bash
+# map domain names in /etc/hosts (idempotent)
+grep -q "www.boomshakalaka.in" /etc/hosts || echo "127.0.0.1 www.boomshakalaka.in boomshakalaka.in" | sudo tee -a /etc/hosts
+
+# verify resolution
+ping -c 2 www.boomshakalaka.in
 ```
 
 ---
 
-## Step 10: Name Resolution on Windows (PowerShell as Admin)
+## Step 10: Test HTTPS & Chain (Server)
 
-```powershell
-# map domain names to server IP in Windows hosts file
-Add-Content -Path C:\Windows\System32\drivers\etc\hosts -Value "192.168.142.142    www.boomshakalaka.in boomshakalaka.in"
+```bash
+# verify HTTPS connection and welcome page (Expected: SSL certificate verify ok. and HTTP/1.1 200 OK)
+curl -v https://www.boomshakalaka.in
 
-# flush DNS cache and verify ping
-ipconfig /flushdns
-ping www.boomshakalaka.in
+# verify full certificate chain hierarchy (Expected: Verify return code: 0 (ok))
+openssl s_client -connect www.boomshakalaka.in:443 -showcerts </dev/null 2>/dev/null | grep -E "s:|i:|Verify return code"
 ```
 
----
-
-## Step 11: Test HTTPS on Windows (PowerShell)
-
-```powershell
-# verify TCP port 443 connectivity (Expected: TcpTestSucceeded : True)
-Test-NetConnection www.boomshakalaka.in -Port 443
-
-# verify HTTPS response and certificate chain
-curl.exe -v --ssl-revoke-best-effort https://www.boomshakalaka.in
-```
-
-Open `https://www.boomshakalaka.in` in browser → confirm padlock icon and chain: `rootCA11` → `subCA11` → `www.boomshakalaka.in`.
+If using a desktop GUI, open Firefox → **Settings → Privacy & Security → View Certificates → Authorities → Import** `~/pKI/rootca/certs/rootCA11.crt` → tick **Trust this CA to identify websites** → open `https://www.boomshakalaka.in` to confirm the padlock icon and chain: `rootCA11` → `subCA11` → `www.boomshakalaka.in`.
