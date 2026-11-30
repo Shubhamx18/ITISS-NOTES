@@ -112,6 +112,70 @@ Expected: Only **2** connections from Kali stay open; the rest are reset.
 
 ---
 
+## Scenarios: What Happens Step by Step
+
+Analogy used in every scenario: a **restaurant with a rule of 2 seats per customer**. Each open connection is one seat. The firewall counts the seats each source IP is using right now (`--connlimit-above 2`). A third seat request is refused.
+
+### Scenario 1: A normal user opens a page
+
+| Step | What happens |
+|------|--------------|
+| 1 | The browser opens 1 or 2 connections to the server. |
+| 2 | The firewall counts: this IP uses 1 (or 2) seats. That is not above 2, so ACCEPT. |
+| 3 | The page loads, the connections close, and the seats are free again. |
+
+Result: no effect on the user.
+
+### Scenario 2: Slowloris opens many slow connections
+
+| Step | What happens |
+|------|--------------|
+| 1 | Kali opens connection 1 and sends headers very slowly. Count = 1, ACCEPT. |
+| 2 | Kali opens connection 2 the same way. Count = 2, ACCEPT. |
+| 3 | Kali opens connection 3. Count would be 3, which is above 2, so the rule matches and the firewall sends a TCP reset (REJECT). |
+| 4 | Connections 4, 5, 6 ... 50 are all rejected the same way. |
+
+Result: Kali can only hold 2 connections, not 50. The server is not buried under hundreds of half-open connections.
+
+### Scenario 3: A seat is freed
+
+| Step | What happens |
+|------|--------------|
+| 1 | Kali holds 2 connections. A third is rejected. |
+| 2 | One of Kali's connections times out or closes. Count = 1. |
+| 3 | Kali opens a new one. Count = 2, ACCEPT. |
+
+Result: the limit is about connections open **at the same time**, not a total over time. The attacker can keep reopening, so pair this with `hashlimit` (rate) or `recent` (ban).
+
+### Scenario 4: A real user from a different IP
+
+| Step | What happens |
+|------|--------------|
+| 1 | Kali (192.168.74.109) is using its 2 seats. |
+| 2 | A real user from another IP connects. The firewall counts that IP separately: 0 seats used. |
+| 3 | ACCEPT. |
+
+Result: with `--connlimit-mask 32`, every IP has its own count, so the attacker cannot take the real user's seats.
+
+### Scenario 5: Same subnet with a different mask
+
+| Setting | What happens |
+|---------|--------------|
+| `--connlimit-mask 32` | Each IP gets its own 2 seats. |
+| `--connlimit-mask 24` | All 256 IPs in the same /24 share 2 seats. A busy office or campus network could block itself. |
+
+### Scenario 6: The single-threaded server limit
+
+| Step | What happens |
+|------|--------------|
+| 1 | The Python server handles one connection at a time. |
+| 2 | Kali holds its allowed 2 slow connections open. |
+| 3 | The server is stuck waiting on the first slow connection. |
+
+Result: `connlimit` reduces the damage from dozens of connections to 2, but 1 or 2 slow connections can still stall a single-threaded server. That is why we also add rate limits and bans.
+
+---
+
 ## Pros & Cons
 
 | Pros | Cons |

@@ -228,6 +228,89 @@ iptables -L FORWARD -n -v --line-numbers     # DROP counter rising?
 
 ---
 
+## Scenarios: What Happens Step by Step
+
+Analogy used in every scenario: **every client gets their own ticket box**. Settings: `--hashlimit-above 5/second` and `--hashlimit-burst 10`, so each box holds 10 tickets and is refilled at 5 per second (1 ticket every 0.2 s). The firewall finds the right box using the client's source IP (`--hashlimit-mode srcip`). With `-j DROP`, a SYN is dropped only when **its own box** is empty.
+
+### Scenario 1: A normal user visits the site
+
+| Step | What happens |
+|------|--------------|
+| 1 | The user's SYN arrives. The firewall looks up the box for that IP. It is new, so it starts full (10 tickets). |
+| 2 | The SYN takes 1 ticket. The rate is not above 5/second, so the rule does not match. |
+| 3 | The next rule ACCEPTs it. |
+
+Result: normal users never run out of tickets.
+
+### Scenario 2: The attacker floods 1000 SYN per second
+
+| Time | Attacker's box before | Sent | Passed | Dropped | Box after |
+|------|----------------------|------|--------|---------|-----------|
+| Second 0 | 10 | 1000 | 10 | 990 | 0 |
+| Second 1 | 5 (refilled) | 1000 | 5 | 995 | 0 |
+| Second 2 | 5 (refilled) | 1000 | 5 | 995 | 0 |
+
+Result: the attacker is held to about 5 new connections per second.
+
+### Scenario 3: The attacker and a real user at the same time
+
+| Step | What happens |
+|------|--------------|
+| 1 | The attacker empties **the attacker's** box. |
+| 2 | A real user's SYN arrives. The firewall looks up **the real user's** box. It is full. |
+| 3 | The real user's SYN is ACCEPTED. |
+
+Result: this is the main advantage over `limit`. The attacker only hurts themselves.
+
+### Scenario 4: Two attackers
+
+| Step | What happens |
+|------|--------------|
+| 1 | Attacker A and Attacker B each have their own box. |
+| 2 | Each is limited to about 5 per second. |
+| 3 | The server receives about 5 + 5 = 10 per second. |
+
+Result: the total load grows with the number of attacker IPs. For a distributed attack, add a global `limit` rule or a `dstip` mode rule (see the mode table above).
+
+### Scenario 5: A client pauses, then returns
+
+| Pause | The client's box |
+|-------|------------------|
+| 0 s | 0 tickets |
+| 1 s | 5 tickets |
+| 2 s | 10 tickets (full) |
+
+Result: after a 2 second pause the client can burst 10 connections again.
+
+### Scenario 6: A client goes quiet for a long time
+
+| Step | What happens |
+|------|--------------|
+| 1 | The client sends nothing for longer than `--hashlimit-htable-expire` (default 1000 ms). |
+| 2 | The firewall deletes that client's table entry to save memory. |
+| 3 | The next SYN creates a new box that starts full. |
+
+Result: a short expiry means clients are forgotten quickly. A longer expiry (for example `60000` ms) remembers them longer.
+
+### Scenario 7: A subnet shares one box
+
+| Setting | What happens |
+|---------|--------------|
+| `--hashlimit-mode srcip` | One box per IP. |
+| `--hashlimit-mode srcip --hashlimit-srcmask 24` | All IPs in the same /24 share one box. One noisy host can use up the budget for its neighbors. |
+
+### Scenario 8: What hashlimit does not catch
+
+| Step | What happens |
+|------|--------------|
+| 1 | Slowloris opens only a few connections per second, below 5/second. |
+| 2 | Each connection stays open for a long time. |
+| 3 | `hashlimit` sees a low rate, so every connection is ACCEPTED. |
+
+Result: `hashlimit` limits **speed**, not **how many stay open**. Add `connlimit` for that.
+
+---
+
 ## Pros & Cons
 
 | Pros | Cons |

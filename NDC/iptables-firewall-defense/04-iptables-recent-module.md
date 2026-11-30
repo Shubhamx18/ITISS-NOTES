@@ -143,6 +143,93 @@ echo / > /proc/net/xt_recent/BANNED
 
 ---
 
+## Scenarios: What Happens Step by Step
+
+Analogy used in every scenario: **a security guard with two notebooks**.
+
+- `TRACK` notebook: the guard writes down every visitor's IP and the time.
+- `BANNED` notebook: IPs that came too often. The guard turns these away at the door.
+
+The guard runs the same checks for every new connection, in order:
+
+1. Is this IP in the `BANNED` notebook (within 60 s)? Turn it away.
+2. Does this IP have 10 or more entries in `TRACK` within the last 10 s? Write it in `BANNED` and turn it away.
+3. Otherwise write it in `TRACK` and let it in.
+
+### Scenario 1: A normal user visits the site
+
+| Step | What happens |
+|------|--------------|
+| 1 | The user connects. Not in `BANNED`. |
+| 2 | `TRACK` has 0 entries for this IP, so no ban. |
+| 3 | The guard writes the IP in `TRACK` (1 entry) and lets it in. |
+| 4 | After 10 seconds that entry is too old to count. |
+
+Result: normal users never reach 10 entries within 10 seconds.
+
+### Scenario 2: The attacker sends fast connections
+
+| Attempt | `TRACK` entries before | What the guard does |
+|---------|------------------------|---------------------|
+| 1 | 0 | Write it down (1), let in |
+| 2 | 1 | Write it down (2), let in |
+| ... | ... | ... |
+| 10 | 9 | Write it down (10), let in |
+| 11 | 10 | Entries within 10 s is 10 or more, so write the IP in `BANNED` and DROP |
+| 12 and later | | Found in `BANNED`, DROP at once |
+
+Result: the attacker is banned on the 11th attempt inside 10 seconds.
+
+### Scenario 3: The attacker keeps trying during the ban
+
+| Step | What happens |
+|------|--------------|
+| 1 | Every new SYN from the attacker hits rule 1 (`BANNED`, within 60 s) and is dropped. |
+| 2 | With `--rcheck`, these attempts do **not** restart the 60 second timer. |
+
+Result: the ban ends 60 seconds after it started, even if the attacker kept sending. If you want each attempt to extend the ban, change rule 1 from `--rcheck` to `--update`.
+
+### Scenario 4: The ban expires
+
+| Time since the ban | What happens |
+|--------------------|--------------|
+| 0 to 60 s | Everything from the IP is DROPPED. |
+| After 60 s | The `BANNED` entry is too old, so rule 1 no longer matches. |
+| After 60 s | The old `TRACK` entries are also past 10 s, so the IP starts fresh and is accepted. |
+
+Result: a ban is temporary. If the attacker resumes the flood, they are banned again after 10 attempts.
+
+### Scenario 5: A real user from another IP during the attack
+
+| Step | What happens |
+|------|--------------|
+| 1 | The attacker's IP is in `BANNED`. |
+| 2 | A real user connects from a different IP. The guard checks that IP's own entries: none. |
+| 3 | The user is written in `TRACK` and let in. |
+
+Result: bans apply per IP, so other users are not affected.
+
+### Scenario 6: You ban a legitimate IP by mistake
+
+| Step | Command |
+|------|---------|
+| 1 | Check who is banned: `cat /proc/net/xt_recent/BANNED` |
+| 2 | Remove the IP: `echo -192.168.74.109 > /proc/net/xt_recent/BANNED` |
+
+Result: the IP can connect again immediately, without waiting for the 60 seconds.
+
+### Scenario 7: The slow attacker (the weakness)
+
+| Step | What happens |
+|------|--------------|
+| 1 | Slowloris opens only 1 connection every 3 seconds. |
+| 2 | That is about 3 entries per 10 seconds, below the limit of 10. |
+| 3 | The guard never bans it. |
+
+Result: `recent` catches fast bursts. Slow attacks that hold connections open need `connlimit`.
+
+---
+
 ## Pros & Cons
 
 | Pros | Cons |
