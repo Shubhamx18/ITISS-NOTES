@@ -1,7 +1,7 @@
 # iptables Network Firewall: Port Forwarding (Web + SSH)
 
-- Firewall LAN (`ens224`): `192.168.125.10/24`
-- Firewall WAN (`ens160`): Bridged, DHCP
+- Firewall LAN IP: `192.168.125.10`
+- Firewall WAN: Bridged, DHCP
 - Client: `192.168.125.30`, website on port `7000`
 
 ---
@@ -30,21 +30,17 @@ sudo systemctl enable --now iptables
 sudo iptables -F
 sudo iptables -t nat -F
 sudo iptables -X
-sudo iptables -P INPUT DROP
-sudo iptables -P FORWARD DROP
-sudo iptables -P OUTPUT ACCEPT
 
 # INPUT
-sudo iptables -A INPUT -i lo -j ACCEPT
 sudo iptables -A INPUT -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 sudo iptables -A INPUT -p icmp -j ACCEPT
 
-# FORWARD (stateful replies + LAN to internet)
+# FORWARD (replies + LAN to internet)
 sudo iptables -A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-sudo iptables -A FORWARD -i ens224 -o ens160 -j ACCEPT
+sudo iptables -A FORWARD -s 192.168.125.0/24 -j ACCEPT
 
 # POSTROUTING (internet access for LAN)
-sudo iptables -t nat -A POSTROUTING -o ens160 -j MASQUERADE
+sudo iptables -t nat -A POSTROUTING -s 192.168.125.0/24 -j MASQUERADE
 ```
 
 ---
@@ -63,11 +59,11 @@ python3 -m http.server 7000
 ### 2.2 Firewall: add web rules
 
 ```bash
-# FORWARD: port after DNAT, so 7000
-sudo iptables -A FORWARD -i ens160 -o ens224 -d 192.168.125.30 -p tcp --dport 7000 -m conntrack --ctstate NEW -j ACCEPT
+# FORWARD (port after DNAT, so 7000)
+sudo iptables -A FORWARD -p tcp -d 192.168.125.30 --dport 7000 -j ACCEPT
 
-# PREROUTING: port forwarding
-sudo iptables -t nat -A PREROUTING -i ens160 -p tcp --dport 80 -j DNAT --to-destination 192.168.125.30:7000
+# PREROUTING
+sudo iptables -t nat -A PREROUTING -p tcp --dport 80 -j DNAT --to-destination 192.168.125.30:7000
 
 sudo service iptables save
 ```
@@ -76,7 +72,7 @@ sudo service iptables save
 
 ```bash
 # on firewall: get WAN IP
-ip -br addr show ens160
+ip -br addr
 
 # on Kali
 curl http://<WAN-IP>    # must show: Assignment 2 Question 1
@@ -96,10 +92,10 @@ sudo systemctl enable --now sshd
 
 ```bash
 # FORWARD
-sudo iptables -A FORWARD -i ens160 -o ens224 -d 192.168.125.30 -p tcp --dport 22 -m conntrack --ctstate NEW -j ACCEPT
+sudo iptables -A FORWARD -p tcp -d 192.168.125.30 --dport 22 -j ACCEPT
 
-# PREROUTING: port forwarding
-sudo iptables -t nat -A PREROUTING -i ens160 -p tcp --dport 22 -j DNAT --to-destination 192.168.125.30:22
+# PREROUTING
+sudo iptables -t nat -A PREROUTING -p tcp --dport 22 -j DNAT --to-destination 192.168.125.30:22
 
 sudo service iptables save
 ```
