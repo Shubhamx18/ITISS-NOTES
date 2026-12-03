@@ -5,13 +5,11 @@
 # using certificates already created in XCA (rootca, subca, serverca).
 #
 # Usage:  sudo ./setup_bind_apache.sh
-#
-# Every value is asked interactively. Press Enter to accept the [default].
-# To skip a question, set it as an environment variable, for example:
-#   sudo SERVER_IP=192.168.37.131 DOMAIN=www.example.com ./setup_bind_apache.sh
 
 set -Eeuo pipefail
 trap 'echo; echo "ERROR at line $LINENO: $BASH_COMMAND" >&2' ERR
+
+# ---------------------------------------------------------------- helpers ---
 
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
@@ -30,7 +28,7 @@ clean_input() {
     printf '%s' "$s"
 }
 
-ask() {
+ask() {   # ask VAR "Prompt" "default"
     local v=""
     IFS= read -r -p "$2 [$3]: " v || v=""
     v="$(clean_input "$v")"
@@ -68,6 +66,8 @@ backup() {
     return 0
 }
 
+# ------------------------------------------------------------------ inputs ---
+
 echo "=============================================="
 echo "  BIND9 + Apache2 HTTPS setup"
 echo "=============================================="
@@ -101,8 +101,25 @@ valid_domain "$DOMAIN" || die "Invalid domain: $DOMAIN"
 [[ -n "${SITE_CRT:-}"   ]] || ask SITE_CRT   "Website certificate"                "serverca.crt"
 [[ -n "${SITE_KEY:-}"   ]] || ask SITE_KEY   "Website private key"                "serverca.key"
 [[ -n "${FORWARDER:-}"  ]] || ask FORWARDER  "DNS forwarder (public DNS)"         "8.8.8.8"
-[[ -n "${PAGE_TITLE:-}" ]] || ask PAGE_TITLE "Web page heading"                   "Welcome to $DOMAIN"
-[[ -n "${PAGE_TEXT:-}"  ]] || ask PAGE_TEXT  "Web page message"                   "Secured with my own PKI: rootca, subca, serverca."
+[[ -n "${PAGE_TITLE:-}" ]] || ask PAGE_TITLE "Web page heading"                   "Live on $DOMAIN"
+[[ -n "${PAGE_TEXT:-}"  ]] || ask PAGE_TEXT  "Web page summary line"              "Served over HTTPS with BIND9 DNS and Apache2."
+
+if [[ -z "${CUSTOM_LINES:-}" ]]; then
+    echo
+    echo "Enter extra lines/notes to display on the page (one per line; blank line to finish):"
+    CUSTOM_LINES=""
+    while true; do
+        line=""
+        IFS= read -r -p "  + " line || line=""
+        line="$(clean_input "$line")"
+        [[ -z "$line" ]] && break
+        if [[ -n "$CUSTOM_LINES" ]]; then
+            CUSTOM_LINES="${CUSTOM_LINES}"$'\n'"${line}"
+        else
+            CUSTOM_LINES="${line}"
+        fi
+    done
+fi
 
 CERT_DIR="$(clean_input "$CERT_DIR")"
 ROOT_CRT="$(clean_input "$ROOT_CRT")"
@@ -112,6 +129,8 @@ SITE_KEY="$(clean_input "$SITE_KEY")"
 FORWARDER="$(clean_input "$FORWARDER")"
 
 valid_ip "$FORWARDER" || die "Invalid forwarder IP: $FORWARDER"
+
+# ----------------------------------------------------------------- derived ---
 
 if [[ "$DOMAIN" == www.* ]]; then
     ZONE="${DOMAIN#www.}"
@@ -145,6 +164,8 @@ SITE_PATH="$CERT_DIR/$SITE_CRT"
 KEY_PATH="$CERT_DIR/$SITE_KEY"
 CHAIN_PATH="$CERT_DIR/fullchain.crt"
 
+# ----------------------------------------------------------------- summary ---
+
 echo
 echo "-------------- Summary --------------"
 printf '  %-16s %s\n' "Server IP"       "$SERVER_IP"
@@ -153,11 +174,14 @@ printf '  %-16s %s\n' "DNS zone"        "$ZONE"
 printf '  %-16s %s\n' "Reverse zone"    "$REV_ZONE"
 printf '  %-16s %s\n' "Certificates"    "$CERT_DIR"
 printf '  %-16s %s\n' "Forwarder"       "$FORWARDER"
+printf '  %-16s %s\n' "Page heading"    "$PAGE_TITLE"
 printf '  %-16s %s\n' "Zone serial"     "$SERIAL"
 echo "-------------------------------------"
 read -r -p "Continue? [Y/n]: " GO || GO=""
 GO="$(clean_input "$GO")"
 [[ "${GO:-y}" =~ ^[Yy]$ ]] || die "Cancelled."
+
+# -------------------------------------------------- 1. check certificates ---
 
 step "1/6  Checking certificate files"
 
@@ -180,12 +204,16 @@ if ! grep -q "DNS:$DOMAIN" <<< "$SAN_TEXT"; then
     warn "Certificate SAN does not contain DNS:$DOMAIN. Browsers may show a name warning."
 fi
 
+# ------------------------------------------------------ 2. install packages ---
+
 step "2/6  Installing packages"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq apache2 bind9 dnsutils openssl curl ca-certificates
 ok "apache2 and bind9 installed"
+
+# ------------------------------------------------------ 3. build full chain ---
 
 step "3/6  Building the certificate chain"
 
@@ -195,6 +223,8 @@ chmod 600 "$KEY_PATH"
 openssl verify -CAfile "$ROOT_PATH" -untrusted "$SUB_PATH" "$SITE_PATH" \
     || die "Certificate chain verification failed."
 ok "fullchain created: $CHAIN_PATH"
+
+# ------------------------------------------------------------ 4. BIND9 DNS ---
 
 step "4/6  Configuring BIND9"
 
@@ -288,10 +318,23 @@ sleep 2
 systemctl is-active --quiet "$BIND_SVC" || die "BIND9 failed to start. Check: journalctl -u $BIND_SVC -n 30"
 ok "BIND9 is running"
 
+# ------------------------------------------------------- 5. Apache2 HTTPS ---
+
 step "5/6  Configuring Apache2"
 
 T="$(printf '%s' "$PAGE_TITLE" | html_escape)"
 M="$(printf '%s' "$PAGE_TEXT"  | html_escape)"
+
+EXTRA_HTML=""
+if [[ -n "$CUSTOM_LINES" ]]; then
+    EXTRA_HTML="<ul>"$'\n'
+    while IFS= read -r item; do
+        [[ -n "$item" ]] || continue
+        esc_item="$(printf '%s' "$item" | html_escape)"
+        EXTRA_HTML+="<li>${esc_item}</li>"$'\n'
+    done <<< "$CUSTOM_LINES"
+    EXTRA_HTML+="</ul>"
+fi
 
 mkdir -p "$WEB_ROOT"
 backup "$WEB_ROOT/index.html"
@@ -305,6 +348,7 @@ cat > "$WEB_ROOT/index.html" <<EOF
 <body>
 <h1>$T</h1>
 <p>$M</p>
+$EXTRA_HTML
 </body>
 </html>
 EOF
@@ -352,6 +396,8 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: a
     ufw allow 53/udp  >/dev/null
     ok "firewall: opened ports 80, 443 and 53"
 fi
+
+# ---------------------------------------------------------------- 6. tests ---
 
 step "6/6  Testing"
 
@@ -407,3 +453,6 @@ On the Windows machine:
 
 Backups of replaced files end in .bak (for example /etc/bind/named.conf.options.bak).
 EOF
+```[cite: 1]
+
+What domain, IP, and page heading/lines do you want to host in your next run?
