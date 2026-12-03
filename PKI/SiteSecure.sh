@@ -646,6 +646,9 @@ if [[ "$INSTALL_DNS" == "yes" ]]; then
 
     ZONE_FILE="/etc/bind/db.$ZONE"
 
+    $SUDO mkdir -p "$(dirname "$ZONE_FILE")"
+    $SUDO touch /etc/bind/named.conf.local
+
     log "Configuring BIND9 zone: $ZONE"
 
     if ! grep -q "zone \"$ZONE\"" /etc/bind/named.conf.local; then
@@ -665,24 +668,25 @@ EOF
     fi
 
     SERIAL="$(date +%Y%m%d%H)"
+    EXTRA_RECORD=""
+    if [[ "$HOST_LABEL" != "@" && "$HOST_LABEL" != "ns" ]]; then
+        EXTRA_RECORD="$HOST_LABEL  IN  A    $SERVER_IP"
+    fi
 
-    {
-        echo "\$TTL    604800"
-        echo "@   IN  SOA ns.$ZONE. root.$ZONE. ("
-        echo "            $SERIAL"
-        echo "            604800"
-        echo "            86400"
-        echo "            2419200"
-        echo "            604800 )"
-        echo ";"
-        echo "@    IN  NS   ns.$ZONE."
-        echo "@    IN  A    $SERVER_IP"
-        echo "ns   IN  A    $SERVER_IP"
-
-        [[ "$HOST_LABEL" != "@" && "$HOST_LABEL" != "ns" ]] &&
-            echo "$HOST_LABEL  IN  A    $SERVER_IP"
-
-    } | $SUDO tee "$ZONE_FILE" >/dev/null
+    $SUDO tee "$ZONE_FILE" >/dev/null <<EOF
+\$TTL    604800
+@   IN  SOA ns.$ZONE. root.$ZONE. (
+            $SERIAL
+            604800
+            86400
+            2419200
+            604800 )
+;
+@    IN  NS   ns.$ZONE.
+@    IN  A    $SERVER_IP
+ns   IN  A    $SERVER_IP
+$EXTRA_RECORD
+EOF
 
     if [[ -f /etc/bind/named.conf.options &&
           ! -f /etc/bind/named.conf.options.orig ]]; then
@@ -709,17 +713,17 @@ EOF
     $SUDO named-checkzone "$ZONE" "$ZONE_FILE"
     ok "DNS zone validated"
 
-  log "Enabling BIND9 service"
+    log "Enabling BIND9 service"
 
-$SUDO systemctl enable named.service
+    $SUDO systemctl enable named.service
 
-ok "BIND9 enabled at boot"
+    ok "BIND9 enabled at boot"
 
-log "Restarting BIND9"
+    log "Restarting BIND9"
 
-$SUDO systemctl restart named.service
+    $SUDO systemctl restart named.service
 
-ok "BIND9 restarted successfully"
+    ok "BIND9 restarted successfully"
 
     sleep 2
 
@@ -1029,12 +1033,17 @@ cat <<EOF
    scp $(id -un)@$SERVER_IP:$CLIENT_DIR/$ROOT_CN.crt .
    scp $(id -un)@$SERVER_IP:$CLIENT_DIR/windows_setup.ps1 .
 
+   (Or if using WSL, copy directly to Windows:
+   mkdir -p /mnt/c/Users/PGCP-ITISS/pki
+   cp /root/pKI/client/rootCA11.crt /root/pKI/client/windows_setup.ps1 /mnt/c/Users/PGCP-ITISS/pki/)
+
 2) Open PowerShell AS ADMINISTRATOR in the folder containing
    the downloaded files.
 
 3) Run:
 
-   powershell -ExecutionPolicy Bypass -File .\\windows_setup.ps1
+   cd C:\Users\PGCP-ITISS\pki
+   powershell -ExecutionPolicy Bypass -File .\windows_setup.ps1
 
    This imports the Root CA and adds the domain to the hosts file.
 
@@ -1057,6 +1066,7 @@ Notes:
 
 - Site certificate validity: $SITE_DAYS days.
 
+----------------------------------------------------------
 ----------------------------------------------------------
 EOF
 
