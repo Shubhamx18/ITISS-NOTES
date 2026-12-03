@@ -1033,19 +1033,20 @@ cat <<EOF
    scp $(id -un)@$SERVER_IP:$CLIENT_DIR/$ROOT_CN.crt .
    scp $(id -un)@$SERVER_IP:$CLIENT_DIR/windows_setup.ps1 .
 
-   (Or if using WSL, copy directly to Windows:
+   (Or if using WSL, run these in WSL to copy directly to Windows:
    mkdir -p /mnt/c/Users/PGCP-ITISS/pki
    cp /root/pKI/client/rootCA11.crt /root/pKI/client/windows_setup.ps1 /mnt/c/Users/PGCP-ITISS/pki/)
 
 2) Open PowerShell AS ADMINISTRATOR in the folder containing
    the downloaded files.
 
-3) Run:
+3) Run (in Windows PowerShell):
 
+   Remove-Item -Recurse -Force C:\mnt -ErrorAction SilentlyContinue
    cd C:\Users\PGCP-ITISS\pki
    powershell -ExecutionPolicy Bypass -File .\windows_setup.ps1
 
-   This imports the Root CA and adds the domain to the hosts file.
+   This cleans up any stray C:\mnt folder, imports the Root CA, and adds the domain to the hosts file.
 
 4) Restart your browser.
 
@@ -1067,7 +1068,7 @@ Notes:
 - Site certificate validity: $SITE_DAYS days.
 
 ----------------------------------------------------------
-----------------------------------------------------------
+
 EOF
 
 exit "$FAILED"
