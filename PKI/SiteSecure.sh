@@ -1026,49 +1026,48 @@ echo "Client folder  : $CLIENT_DIR"
 
 cat <<EOF
 
---------------------- NEXT: ON WINDOWS ---------------------
+============================================================
+ NEXT STEPS FOR WINDOWS
+============================================================
 
-1) Copy the client files from Ubuntu to Windows using SCP:
+PATH A: IF YOU ARE USING WSL (Linux inside Windows)
+------------------------------------------------------------
+Step 1 — In your WSL (Linux) terminal, copy the files to Windows:
+  mkdir -p /mnt/c/Users/PGCP-ITISS/pki
+  cp $CLIENT_DIR/$ROOT_CN.crt $CLIENT_DIR/windows_setup.ps1 /mnt/c/Users/PGCP-ITISS/pki/
 
-   scp $(id -un)@$SERVER_IP:$CLIENT_DIR/$ROOT_CN.crt .
-   scp $(id -un)@$SERVER_IP:$CLIENT_DIR/windows_setup.ps1 .
+Step 2 — Open Windows PowerShell AS ADMINISTRATOR and run:
+  Remove-Item -Recurse -Force C:\mnt -ErrorAction SilentlyContinue
+  cd C:\Users\PGCP-ITISS\pki
+  powershell -ExecutionPolicy Bypass -File .\windows_setup.ps1
 
-   (Or if using WSL, run these in WSL to copy directly to Windows:
-   mkdir -p /mnt/c/Users/PGCP-ITISS/pki
-   cp /root/pKI/client/rootCA11.crt /root/pKI/client/windows_setup.ps1 /mnt/c/Users/PGCP-ITISS/pki/)
+  (This cleans up any accidental C:\mnt folder, trusts the Root CA,
+   and adds $DOMAIN to your Windows hosts file.)
 
-2) Open PowerShell AS ADMINISTRATOR in the folder containing
-   the downloaded files.
 
-3) Run (in Windows PowerShell):
+PATH B: IF YOU ARE USING A REGULAR UBUNTU VM
+------------------------------------------------------------
+Step 1 — On Windows PowerShell, copy the files from Ubuntu using SCP:
+  scp $(id -un)@$SERVER_IP:$CLIENT_DIR/$ROOT_CN.crt .
+  scp $(id -un)@$SERVER_IP:$CLIENT_DIR/windows_setup.ps1 .
 
-   Remove-Item -Recurse -Force C:\mnt -ErrorAction SilentlyContinue
-   cd C:\Users\PGCP-ITISS\pki
-   powershell -ExecutionPolicy Bypass -File .\windows_setup.ps1
+Step 2 — Open PowerShell AS ADMINISTRATOR in that folder and run:
+  powershell -ExecutionPolicy Bypass -File .\windows_setup.ps1
 
-   This cleans up any stray C:\mnt folder, imports the Root CA, and adds the domain to the hosts file.
 
-4) Restart your browser.
+FINAL STEP (BOTH PATH A AND PATH B)
+------------------------------------------------------------
+Step 3 — Completely close and reopen your browser.
+Step 4 — Open: https://$DOMAIN
+============================================================
 
-5) Open:
-
-   https://$DOMAIN
-
-----------------------------------------------------------
-
-Notes:
-
-- VM networking should be Bridged so Windows can reach the VM.
-- Only the Root CA certificate (.crt) is copied to Windows.
-- NEVER copy private .key files to Windows.
-- Firefox may require importing the Root CA separately.
-- Change the website by editing:
-  $WEB_ROOT/index.html
-
-- Site certificate validity: $SITE_DAYS days.
-
-----------------------------------------------------------
-
+Important Notes:
+- Make sure Windows can reach $SERVER_IP (Bridged mode for VMs).
+- Only copy the Root CA (.crt) to Windows — NEVER copy .key files.
+- Firefox may need the Root CA imported manually in its settings.
+- Edit your webpage anytime at: $WEB_ROOT/index.html
+- Certificate valid for: $SITE_DAYS days.
+============================================================
 EOF
 
 exit "$FAILED"
