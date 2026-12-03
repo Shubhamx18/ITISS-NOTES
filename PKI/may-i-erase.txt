@@ -1,1 +1,68 @@
 
+# XCA Configuration
+1) Make key and with that key make RootCA Certificate
+2) Make another key and with that key make SubCA Certificate
+3) Make another key and with that key make the certificate for the Site {Make sure the 'CN' will be same as site name}
+
+# Windows Configuration
+1) Press Windows + R
+2) Type certmgr.msc
+3) Import all the 3 certificates (RootCA, SubCA, SiteCertificate)
+    RootCA -> Trusted Certification
+    SubCA -> Intermediate Certification
+    SiteCertificate -> Personal
+4) Open Notepad with Administrator Privileges (Run as Administrator)
+5) Open file C:\Windows\System32\drivers\etc\hosts and then add your host {192.168.37.131  pki26.in}
+
+# Linux Configuration
+1) Install all the requirements
+sudo apt install apache2 bind9 dnsutils ssh -y
+
+2) Create Forward Zone
+a) sudo nano /etc/bind/named.conf.options
+  options{
+    forwarders{
+      192.168.37.131; # Machine's IP 
+    };
+  };
+
+b) sudo nano /etc/bind/named.conf.local
+  zone "pki26.in"{
+    type master;
+    file "/etc/bind/db.pki26.in.local";
+  };
+
+c) sudo nano /etc/bind/db.pki26.in.local
+;
+; BIND data file for local loopback interface
+;
+$TTL	604800
+@	IN	SOA	pki26.in. root.pki26.in. (
+			      2		; Serial
+			 604800		; Refresh
+			  86400		; Retry
+			2419200		; Expire
+			 604800 )	; Negative Cache TTL
+;
+@	IN	NS	pki26.in.
+@	IN	A	192.168.37.131
+
+3) Restart the service
+sudo systemctl restart bind9.service
+
+4) Perform Virtual Hosting
+sudo nano /etc/apache2/sites-available/pki26-ssl.conf
+<VirtualHost *:443>
+  ServerName pki26.in
+  DocumentRoot /var/www/html
+
+  SSLEngine on
+  SSLCertificateFile /home/pki/PKI/pki26.pem
+  SSLCertificateKeyFile /home/pki/PKI/pki26Key.pem
+  SSLCACertificateFile /home/pki/PKI/RootCA.crt
+</VirtualHost>
+
+5) Enabling SSL Module w.r.t apache2
+a2enmod ssl
+a2ensite pki26-ssl
+systemctl reload apache2
