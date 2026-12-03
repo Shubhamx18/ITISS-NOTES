@@ -11,9 +11,7 @@
 #   sudo SERVER_IP=192.168.37.131 DOMAIN=www.example.com ./setup_bind_apache.sh
 
 set -Eeuo pipefail
-trap 'echo; echo "ERROR at line $LINENO:$BASH_COMMAND" >&2' ERR
-
-# ---------------------------------------------------------------- helpers ---
+trap 'echo; echo "ERROR at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
@@ -26,17 +24,17 @@ clean_input() {
     local s="$1"
     s="${s//$'\r'/}"
     s="${s#"${s%%[![:space:]]*}"}"
-    s="${s\%"${s##*[![:space:]]}"}"
+    s="${s%"${s##*[![:space:]]}"}"
     s="${s#\\}"
     s="${s%\\}"
     printf '%s' "$s"
 }
 
-ask() {   # ask VAR "Prompt" "default"
+ask() {
     local v=""
     IFS= read -r -p "$2 [$3]: " v || v=""
     v="$(clean_input "$v")"
-    printf -v "$1" '\%s' "${v:-$3}"
+    printf -v "$1" '%s' "${v:-$3}"
 }
 
 detect_ip() {
@@ -63,14 +61,12 @@ html_escape() {
     sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
-backup() {   # keep the original of a file once, as <file>.bak
+backup() {
     if [[ -f "$1" && ! -f "$1.bak" ]]; then
         cp -a "$1" "$1.bak"
     fi
     return 0
 }
-
-# ------------------------------------------------------------------ inputs ---
 
 echo "=============================================="
 echo "  BIND9 + Apache2 HTTPS setup"
@@ -117,8 +113,6 @@ FORWARDER="$(clean_input "$FORWARDER")"
 
 valid_ip "$FORWARDER" || die "Invalid forwarder IP: $FORWARDER"
 
-# ----------------------------------------------------------------- derived ---
-
 if [[ "$DOMAIN" == www.* ]]; then
     ZONE="${DOMAIN#www.}"
     LABEL="www"
@@ -151,12 +145,10 @@ SITE_PATH="$CERT_DIR/$SITE_CRT"
 KEY_PATH="$CERT_DIR/$SITE_KEY"
 CHAIN_PATH="$CERT_DIR/fullchain.crt"
 
-# ----------------------------------------------------------------- summary ---
-
 echo
 echo "-------------- Summary --------------"
 printf '  %-16s %s\n' "Server IP"       "$SERVER_IP"
-printf '  %-16s %s\n' "Website"         "$DOMAIN${ALIAS:+  (alias:$ALIAS)}"
+printf '  %-16s %s\n' "Website"         "$DOMAIN${ALIAS:+  (alias: $ALIAS)}"
 printf '  %-16s %s\n' "DNS zone"        "$ZONE"
 printf '  %-16s %s\n' "Reverse zone"    "$REV_ZONE"
 printf '  %-16s %s\n' "Certificates"    "$CERT_DIR"
@@ -167,12 +159,10 @@ read -r -p "Continue? [Y/n]: " GO || GO=""
 GO="$(clean_input "$GO")"
 [[ "${GO:-y}" =~ ^[Yy]$ ]] || die "Cancelled."
 
-# -------------------------------------------------- 1. check certificates ---
-
 step "1/6  Checking certificate files"
 
 for f in "$ROOT_PATH" "$SUB_PATH" "$SITE_PATH" "$KEY_PATH"; do
-    [[ -s "$f" ]] || die "Missing or empty file: $f (create/export certs in XCA first and copy to$CERT_DIR)"
+    [[ -s "$f" ]] || die "Missing or empty file: $f (create/export certs in XCA first and copy to $CERT_DIR)"
     ok "found $f"
 done
 
@@ -190,16 +180,12 @@ if ! grep -q "DNS:$DOMAIN" <<< "$SAN_TEXT"; then
     warn "Certificate SAN does not contain DNS:$DOMAIN. Browsers may show a name warning."
 fi
 
-# ------------------------------------------------------ 2. install packages ---
-
 step "2/6  Installing packages"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq apache2 bind9 dnsutils openssl curl ca-certificates
 ok "apache2 and bind9 installed"
-
-# ------------------------------------------------------ 3. build full chain ---
 
 step "3/6  Building the certificate chain"
 
@@ -209,8 +195,6 @@ chmod 600 "$KEY_PATH"
 openssl verify -CAfile "$ROOT_PATH" -untrusted "$SUB_PATH" "$SITE_PATH" \
     || die "Certificate chain verification failed."
 ok "fullchain created: $CHAIN_PATH"
-
-# ------------------------------------------------------------ 4. BIND9 DNS ---
 
 step "4/6  Configuring BIND9"
 
@@ -260,12 +244,13 @@ fi
 
 HOST_RECORD=""
 if [[ "$LABEL" != "@" && "$LABEL" != "ns" ]]; then
-    HOST_RECORD="$LABEL     IN  A$SERVER_IP"
+    HOST_RECORD="$LABEL     IN  A      $SERVER_IP"
 fi
 
 cat > "$ZONE_FILE" <<EOF
 \$TTL    604800
-@   IN  SOA ns.$ZONE. root.$ZONE. ($SERIAL     ; Serial (YYYYMMDDNN)
+@   IN  SOA ns.$ZONE. root.$ZONE. (
+            $SERIAL     ; Serial (YYYYMMDDNN)
             604800      ; Refresh
             86400       ; Retry
             2419200     ; Expire
@@ -273,19 +258,21 @@ cat > "$ZONE_FILE" <<EOF
 ;
 @       IN  NS     ns.$ZONE.
 ns      IN  A      $SERVER_IP
-@       IN  A      $SERVER_IP$HOST_RECORD
+@       IN  A      $SERVER_IP
+$HOST_RECORD
 EOF
 
 cat > "$REV_FILE" <<EOF
 \$TTL    604800
-@   IN  SOA ns.$ZONE. root.$ZONE. ($SERIAL     ; Serial (YYYYMMDDNN)
+@   IN  SOA ns.$ZONE. root.$ZONE. (
+            $SERIAL     ; Serial (YYYYMMDDNN)
             604800      ; Refresh
             86400       ; Retry
             2419200     ; Expire
             604800 )    ; Negative Cache TTL
 ;
 @       IN  NS   ns.$ZONE.
-$O4     IN  PTR$DOMAIN.
+$O4     IN  PTR  $DOMAIN.
 EOF
 
 named-checkconf
@@ -301,12 +288,10 @@ sleep 2
 systemctl is-active --quiet "$BIND_SVC" || die "BIND9 failed to start. Check: journalctl -u $BIND_SVC -n 30"
 ok "BIND9 is running"
 
-# ------------------------------------------------------- 5. Apache2 HTTPS ---
-
 step "5/6  Configuring Apache2"
 
-T="$(printf '\%s' "$PAGE_TITLE" | html_escape)"
-M="$(printf '\%s' "$PAGE_TEXT"  | html_escape)"
+T="$(printf '%s' "$PAGE_TITLE" | html_escape)"
+M="$(printf '%s' "$PAGE_TEXT"  | html_escape)"
 
 mkdir -p "$WEB_ROOT"
 backup "$WEB_ROOT/index.html"
@@ -329,12 +314,14 @@ ALIAS_LINE=""
 
 cat > "$SITE_CONF" <<EOF
 <VirtualHost *:80>
-    ServerName $DOMAIN$ALIAS_LINE
+    ServerName $DOMAIN
+    $ALIAS_LINE
     Redirect permanent / https://$DOMAIN/
 </VirtualHost>
 
 <VirtualHost *:443>
-    ServerName $DOMAIN$ALIAS_LINE
+    ServerName $DOMAIN
+    $ALIAS_LINE
     DocumentRoot $WEB_ROOT
 
     SSLEngine on
@@ -358,8 +345,6 @@ systemctl restart apache2
 systemctl is-active --quiet apache2 || die "Apache failed to start. Check: tail -n 30 /var/log/apache2/error.log"
 ok "Apache2 is running"
 
-# -------------------------------------------------------------- firewall ---
-
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
     ufw allow 80/tcp  >/dev/null
     ufw allow 443/tcp >/dev/null
@@ -368,19 +353,17 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: a
     ok "firewall: opened ports 80, 443 and 53"
 fi
 
-# ---------------------------------------------------------------- 6. tests ---
-
 step "6/6  Testing"
 
 FAILS=0
-check() {   # check "description" "expected text" command...
+check() {
     local desc="$1" want="$2" out
     shift 2
     out="$("$@" 2>&1 || true)"
     if grep -qF -- "$want" <<< "$out"; then
         ok "$desc"
     else
-        warn "$desc  (expected:$want)"
+        warn "$desc  (expected: $want)"
         FAILS=$((FAILS + 1))
     fi
 }
@@ -403,8 +386,6 @@ check "HTTPS responds 200"  "200"        curl -sS -o /dev/null -w '%{http_code}'
 check "TLS chain verifies"  "Verify return code: 0" \
     bash -c "printf '' | openssl s_client -connect 127.0.0.1:443 -servername \"\$1\" -CAfile \"\$2\" 2>/dev/null" _ "$DOMAIN" "$ROOT_PATH"
 
-# ------------------------------------------------------------------ done ---
-
 echo
 echo "=============================================="
 if (( FAILS == 0 )); then
@@ -417,9 +398,10 @@ cat <<EOF
 
 On the Windows machine:
   1. Import into certmgr.msc:
-       $ROOT_CRT  -> Trusted Root Certification Authorities$SUB_CRT   -> Intermediate Certification Authorities
+       $ROOT_CRT  -> Trusted Root Certification Authorities
+       $SUB_CRT   -> Intermediate Certification Authorities
   2. Add this line to C:\\Windows\\System32\\drivers\\etc\\hosts (Notepad as Administrator):
-       $SERVER_IP$DOMAIN${ALIAS:+$ALIAS}
+       $SERVER_IP  $DOMAIN${ALIAS:+ $ALIAS}
   3. Run:  ipconfig /flushdns
   4. Open: https://$DOMAIN
 
