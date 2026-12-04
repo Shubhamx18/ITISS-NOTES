@@ -1,58 +1,155 @@
-# HTTPS Website Lab (XCA + BIND9 + Apache2)
+# HTTPS Website Lab: Step by Step
 
-**Goal:** a website at `https://www.abcd.com` with this certificate chain: `rootca → subca → www.abcd.com`
+**Goal:** open `https://www.abcd.com` with a padlock, using your own certificate chain:
+
+`rootca → subca → www.abcd.com`
 
 | Item | Value |
 |---|---|
 | Linux IP | `172.30.61.19` |
 | Linux user | `shubham` |
 | Domain | `www.abcd.com` |
+| Linux certificate folder | `/home/pki/PKI` |
 
-> If your values are different, change them in every command. Never type the `< >` symbols.
+> If your values are different, change them everywhere. Never type the `< >` symbols.
 
-## Step 1: Create certificates in XCA (Windows)
+**What you need:** XCA on Windows, a Linux server (Ubuntu or Debian) on the same network, and the script `setup_bind_apache.sh`. Check first that `ping 172.30.61.19` works from Windows.
 
-1. Create `rootca` (self-signed CA).
-2. Create `subca`, signed by `rootca`.
-3. Create `serverca`, signed by `subca`, template **HTTPS_server**:
-   - **Subject** → commonName: `www.abcd.com`
-   - **Extensions** → Subject alternative name:
+---
+
+## Part 1: Create the certificates in XCA (Windows)
+
+### 1.1 Create a database
+
+1. Open XCA.
+2. Click **File → New Database**.
+3. Choose a file name (for example `pki.xdb`), save it, and set a password.
+
+### 1.2 Create `rootca` (the Root CA)
+
+1. Go to the **Certificates** tab and click **New Certificate**.
+2. **Source** tab:
+   - Signing: **Create a self signed certificate** (signed by itself).
+   - Template for the new certificate: **[default] CA**, then click **Apply all**.
+3. **Subject** tab:
+   - Internal name: `rootca`
+   - commonName: `rootca`
+   - Click **Generate a new key** → keep **RSA 2048 bit** → **Create**.
+4. **Extensions** tab: Type must be **Certification Authority**.
+5. Click **OK**.
+
+### 1.3 Create `subca` (the Intermediate CA)
+
+1. **Certificates** tab → **New Certificate**.
+2. **Source** tab:
+   - Signing: **Use this Certificate for signing** → select `rootca`.
+   - Template: **[default] CA**, then click **Apply all**.
+3. **Subject** tab:
+   - Internal name: `subca`
+   - commonName: `subca`
+   - Click **Generate a new key** → **Create**.
+4. **Extensions** tab: Type must be **Certification Authority**.
+5. Click **OK**.
+
+### 1.4 Create `serverca` (the website certificate)
+
+1. **Certificates** tab → **New Certificate**.
+2. **Source** tab:
+   - Signing: **Use this Certificate for signing** → select `subca`.
+   - Template: **[default] HTTPS_server**, then click **Apply all**.
+3. **Subject** tab:
+   - Internal name: `serverca`
+   - commonName: `www.abcd.com`
+   - Click **Generate a new key** → **Create**.
+4. **Extensions** tab:
+   - Type: **End Entity**.
+   - In **Subject alternative name**, type this on one line:
      ```text
-     DNS:www.abcd.com
-     DNS:abcd.com
-     IP:172.30.61.19
+     DNS:www.abcd.com, DNS:abcd.com, IP:172.30.61.19
      ```
+5. Click **OK**.
 
-## Step 2: Export from XCA
+You should now see 3 certificates: `rootca`, `subca` and `serverca` (the last two shown under their parents).
 
-Export as **PEM**:
+> The Subject alternative name must contain `DNS:www.abcd.com`. Without it the browser shows "Not secure".
 
-| From XCA | Save as |
+---
+
+## Part 2: Export the files from XCA
+
+Create a new empty folder on Windows (for example `C:\Users\shubham\Documents\pki`) and save all files there.
+
+### 2.1 Export the 3 certificates
+
+For each one: **Certificates** tab → select it → **Export** → Export Format **PEM (*.crt)**.
+
+| Select | Save as |
 |---|---|
-| `rootca` certificate | `rootca.crt` |
-| `subca` certificate | `subca.crt` |
-| `serverca` certificate | `serverca.crt` |
-| `serverca` private key | `serverca.key` (**encryption OFF**) |
+| `rootca` | `rootca.crt` |
+| `subca` | `subca.crt` |
+| `serverca` | `serverca.crt` |
 
-Put these 4 files and `setup_bind_apache.sh` in one Windows folder.
+### 2.2 Export the private key
 
-## Step 3: Copy files to Linux
+1. Go to the **Private Keys** tab and select the key named `serverca`.
+2. Click **Export**.
+3. Export Format: **Private Key PEM (*.pem)**.
+4. Make sure **Export the private key encrypted** is **unchecked** (encryption OFF).
+5. Save as `serverca.key`.
 
-Open PowerShell in that folder:
+### 2.3 Add the script
+
+Copy `setup_bind_apache.sh` into the same folder.
+
+The folder must contain exactly these 5 files:
+
+```text
+rootca.crt
+subca.crt
+serverca.crt
+serverca.key
+setup_bind_apache.sh
+```
+
+> In Windows File Explorer, turn on **View → Show → File name extensions** and check that no file is named like `serverca.crt.crt` or `serverca.key.pem`.
+
+---
+
+## Part 3: Copy the files to Linux
+
+Open PowerShell in your folder (File Explorer → click the address bar → type `powershell` → Enter), then run these 3 commands one by one.
+
+**1. Create the folder on Linux** (it asks for your password twice and then closes, that is normal):
 
 ```powershell
 ssh -t shubham@172.30.61.19 "sudo mkdir -p /home/pki/PKI && sudo chown -R shubham:shubham /home/pki/PKI"
+```
+
+**2. Copy the 5 files:**
+
+```powershell
 scp rootca.crt subca.crt serverca.crt serverca.key setup_bind_apache.sh shubham@172.30.61.19:/home/pki/PKI/
+```
+
+**3. Check they arrived:**
+
+```powershell
 ssh shubham@172.30.61.19 "ls -lh /home/pki/PKI"
 ```
 
-The first command asks for passwords and closes. That is normal. The last command should list 5 files.
+**Expected:** 5 files listed, each larger than 0 bytes.
 
-## Step 4: Run the script on Linux
+---
+
+## Part 4: Run the script on Linux
+
+**1. Log in to Linux** (from PowerShell):
 
 ```powershell
 ssh shubham@172.30.61.19
 ```
+
+**2. Run the script:**
 
 ```bash
 cd /home/pki/PKI
@@ -61,17 +158,21 @@ chmod +x setup_bind_apache.sh
 sudo ./setup_bind_apache.sh
 ```
 
-Answers:
+**3. Answer the questions:**
 
-- **Server IP address:** check it shows `172.30.61.19`, press Enter.
-- **Website domain:** `www.abcd.com`
-- **Everything else:** press Enter.
-- **Web page heading:** plain text only (for example `Hello Shubham`), no HTML tags.
-- **Continue?** `Y`
+| Question | What to do |
+|---|---|
+| Server IP address | Check it shows `172.30.61.19`, press Enter |
+| Website domain | Type `www.abcd.com` |
+| Folder and file names | Press Enter (defaults) |
+| DNS forwarder | Press Enter |
+| Web page heading | Type plain text, for example `Hello Shubham` (no HTML tags) |
+| Web page message | Type any text, or press Enter |
+| `Continue?` | Type `Y` |
 
-The script pauses after each stage. Take your screenshot, then press **Enter**. For no pauses, run `sudo PAUSE=no ./setup_bind_apache.sh`.
+The script shows every command and its full output, and pauses after each stage. Take your screenshot, then press **Enter** to continue. To run without pauses: `sudo PAUSE=no ./setup_bind_apache.sh`.
 
-**Success:**
+**4. Success looks like:**
 
 ```text
 [ok] DNS forward lookup
@@ -81,44 +182,78 @@ The script pauses after each stage. Take your screenshot, then press **Enter**. 
 Setup complete. All tests passed.
 ```
 
-Type `exit` to go back to Windows.
+**5. Go back to Windows:**
 
-## Step 5: Set up Windows
+```bash
+exit
+```
 
-**1. Import certificates:** press `Windows + R`, type `certmgr.msc`.
+---
 
-| File | Import into |
-|---|---|
-| `rootca.crt` | Trusted Root Certification Authorities → Certificates |
-| `subca.crt` | Intermediate Certification Authorities → Certificates |
+## Part 5: Trust the certificates on Windows (certmgr)
 
-**2. Add the hosts entry.** Open **PowerShell as Administrator** (right-click → Run as administrator) and run:
+### 5.1 Import `rootca.crt`
+
+1. Press `Windows + R`, type `certmgr.msc`, press Enter.
+2. Expand **Trusted Root Certification Authorities** and right-click **Certificates**.
+3. Click **All Tasks → Import** → **Next**.
+4. Click **Browse**, change the file filter to **All Files**, select `rootca.crt`, then **Open → Next**.
+5. Choose **Place all certificates in the following store**. It must show **Trusted Root Certification Authorities**. Click **Next → Finish**.
+6. If Windows shows a security warning, click **Yes**.
+
+### 5.2 Import `subca.crt`
+
+1. In `certmgr.msc`, expand **Intermediate Certification Authorities** and right-click **Certificates**.
+2. Click **All Tasks → Import** → **Next**.
+3. Browse to `subca.crt` (filter: **All Files**) → **Open → Next**.
+4. The store must show **Intermediate Certification Authorities**. Click **Next → Finish**.
+
+---
+
+## Part 6: Add the hosts entry (System32)
+
+This file needs Administrator rights.
+
+1. Click the Windows **Start** button and type `PowerShell`.
+2. Right-click **Windows PowerShell** and choose **Run as administrator**. Click **Yes**.
+3. Run:
 
 ```powershell
 Add-Content -Path C:\Windows\System32\drivers\etc\hosts -Value "172.30.61.19  www.abcd.com abcd.com"
+```
+
+4. Clear the DNS cache:
+
+```powershell
 ipconfig /flushdns
 ```
 
-**3. Open the site.** Close all browser windows, reopen, and go to `https://www.abcd.com`.
+5. Check the entry was added (it must be the last line):
 
-**Expected:** a padlock, and the certificate path `rootca → subca → www.abcd.com`.
+```powershell
+Get-Content C:\Windows\System32\drivers\etc\hosts
+```
 
-## If Something Goes Wrong
+---
 
-| Problem | Fix |
-|---|---|
-| `The '<' operator is reserved` | You typed `<user>`. Use `shubham`. |
-| `bad interpreter` or `\r` error | Run `sed -i 's/\r$//' setup_bind_apache.sh` |
-| `Missing or empty file` | Export the 4 files again and copy them to Linux |
-| `... is encrypted` | Re-export `serverca.key` with encryption OFF |
-| `private key does not match` | Export the key and certificate both from `serverca` |
-| `Certificate SAN does not contain DNS:...` | Recreate `serverca` with the SAN from Step 1, export, copy again |
-| `[warn] HTTPS responds 200` or browser "Not secure" | Same SAN problem. Check with: `openssl x509 -in /home/pki/PKI/serverca.crt -noout -ext subjectAltName` (must show `DNS:www.abcd.com`). Also check both certificates are imported in Step 5, then restart the browser. |
-| Hosts file "no permission to save" | Use PowerShell as Administrator |
-| `BIND9 failed to start` | `journalctl -u named -n 30` |
-| `Apache failed to start` | `sudo tail -n 30 /var/log/apache2/error.log` |
+## Part 7: Test in the browser
 
-## Undo (optional)
+1. **Close all browser windows**, then open the browser again.
+2. Go to `https://www.abcd.com`.
+
+**Expected:**
+
+- A padlock, with no warning.
+- Your page heading and message.
+- Click the padlock → **Certificate** → **Certification Path** shows `rootca → subca → www.abcd.com`.
+
+---
+
+## Re-run or Undo (optional)
+
+You can run the script again at any time. It is safe to repeat.
+
+To go back to the original BIND and Apache settings:
 
 ```bash
 sudo cp /etc/bind/named.conf.options.bak /etc/bind/named.conf.options
