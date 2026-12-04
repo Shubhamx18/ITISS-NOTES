@@ -79,6 +79,29 @@ valid_domain() {
     [[ "$1" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]
 }
 
+detect_forwarder() {
+    # Use the upstream DNS server this machine already uses (not 127.x, not itself)
+    local f c
+    for f in /run/systemd/resolve/resolv.conf /etc/resolv.conf; do
+        [[ -r "$f" ]] || continue
+        while read -r c; do
+            valid_ip "$c" || continue
+            if [[ "$c" == 127.* || "$c" == "$SERVER_IP" ]]; then continue; fi
+            echo "$c"
+            return 0
+        done < <(awk '/^nameserver/ {print $2}' "$f")
+    done
+    if command -v resolvectl >/dev/null 2>&1; then
+        for c in $(resolvectl dns 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+){3}' || true); do
+            valid_ip "$c" || continue
+            if [[ "$c" == 127.* || "$c" == "$SERVER_IP" ]]; then continue; fi
+            echo "$c"
+            return 0
+        done
+    fi
+    echo "8.8.8.8"
+}
+
 html_escape() {
     sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
@@ -128,7 +151,7 @@ valid_domain "$DOMAIN" || die "Invalid domain: $DOMAIN"
 [[ -n "${SUB_CRT:-}"    ]] || ask SUB_CRT    "Sub CA file"                        "subca.crt"
 [[ -n "${SITE_CRT:-}"   ]] || ask SITE_CRT   "Website certificate"                "serverca.crt"
 [[ -n "${SITE_KEY:-}"   ]] || ask SITE_KEY   "Website private key"                "serverca.key"
-[[ -n "${FORWARDER:-}"  ]] || ask FORWARDER  "DNS forwarder (public DNS)"         "8.8.8.8"
+[[ -n "${FORWARDER:-}"  ]] || ask FORWARDER  "DNS forwarder (auto-detected)"      "$(detect_forwarder)"
 [[ -n "${PAGE_TITLE:-}" ]] || ask PAGE_TITLE "Web page heading"                   "Welcome to $DOMAIN"
 [[ -n "${PAGE_TEXT:-}"  ]] || ask PAGE_TEXT  "Web page message"                   "Secured with my own PKI: rootca, subca, serverca."
 
