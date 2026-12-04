@@ -59,6 +59,10 @@ html_escape() {
     sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
+strip_tags() {
+    sed -e 's/<[^>]*>//g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
 backup() {
     if [[ -f "$1" && ! -f "$1.bak" ]]; then
         cp -a "$1" "$1.bak"
@@ -101,25 +105,8 @@ valid_domain "$DOMAIN" || die "Invalid domain: $DOMAIN"
 [[ -n "${SITE_CRT:-}"   ]] || ask SITE_CRT   "Website certificate"                "serverca.crt"
 [[ -n "${SITE_KEY:-}"   ]] || ask SITE_KEY   "Website private key"                "serverca.key"
 [[ -n "${FORWARDER:-}"  ]] || ask FORWARDER  "DNS forwarder (public DNS)"         "8.8.8.8"
-[[ -n "${PAGE_TITLE:-}" ]] || ask PAGE_TITLE "Web page heading"                   "Live on $DOMAIN"
-[[ -n "${PAGE_TEXT:-}"  ]] || ask PAGE_TEXT  "Web page summary line"              "Served over HTTPS with BIND9 DNS and Apache2."
-
-if [[ -z "${CUSTOM_LINES:-}" ]]; then
-    echo
-    echo "Enter extra lines/notes to display on the page (one per line; blank line to finish):"
-    CUSTOM_LINES=""
-    while true; do
-        line=""
-        IFS= read -r -p "  + " line || line=""
-        line="$(clean_input "$line")"
-        [[ -z "$line" ]] && break
-        if [[ -n "$CUSTOM_LINES" ]]; then
-            CUSTOM_LINES="${CUSTOM_LINES}"$'\n'"${line}"
-        else
-            CUSTOM_LINES="${line}"
-        fi
-    done
-fi
+[[ -n "${PAGE_TITLE:-}" ]] || ask PAGE_TITLE "Web page heading"                   "Welcome to $DOMAIN"
+[[ -n "${PAGE_TEXT:-}"  ]] || ask PAGE_TEXT  "Web page message"                   "Secured with my own PKI: rootca, subca, serverca."
 
 CERT_DIR="$(clean_input "$CERT_DIR")"
 ROOT_CRT="$(clean_input "$ROOT_CRT")"
@@ -127,6 +114,12 @@ SUB_CRT="$(clean_input "$SUB_CRT")"
 SITE_CRT="$(clean_input "$SITE_CRT")"
 SITE_KEY="$(clean_input "$SITE_KEY")"
 FORWARDER="$(clean_input "$FORWARDER")"
+
+# The page heading and message are plain text: remove any HTML tags typed in
+PAGE_TITLE="$(printf '%s' "$PAGE_TITLE" | strip_tags)"
+PAGE_TEXT="$(printf '%s' "$PAGE_TEXT"  | strip_tags)"
+[[ -n "$PAGE_TITLE" ]] || PAGE_TITLE="Welcome to $DOMAIN"
+[[ -n "$PAGE_TEXT"  ]] || PAGE_TEXT="Secured with my own PKI: rootca, subca, serverca."
 
 valid_ip "$FORWARDER" || die "Invalid forwarder IP: $FORWARDER"
 
@@ -200,8 +193,15 @@ KEY_PUB="$(openssl pkey -in "$KEY_PATH" -pubout | openssl md5)"
 ok "private key matches the certificate"
 
 SAN_TEXT="$(openssl x509 -in "$SITE_PATH" -noout -ext subjectAltName 2>/dev/null || true)"
-if ! grep -q "DNS:$DOMAIN" <<< "$SAN_TEXT"; then
-    warn "Certificate SAN does not contain DNS:$DOMAIN. Browsers may show a name warning."
+if grep -q "DNS:$DOMAIN" <<< "$SAN_TEXT"; then
+    ok "certificate SAN contains DNS:$DOMAIN"
+else
+    warn "Certificate SAN does not contain DNS:$DOMAIN. Browsers will show a name error."
+    warn "Recreate serverca in XCA with SAN DNS:$DOMAIN, DNS:$ZONE, IP:$SERVER_IP and export again."
+fi
+
+if ! openssl x509 -in "$SITE_PATH" -noout -checkend 0 >/dev/null; then
+    warn "The website certificate has expired. Create a new one in XCA."
 fi
 
 # ------------------------------------------------------ 2. install packages ---
@@ -325,17 +325,6 @@ step "5/6  Configuring Apache2"
 T="$(printf '%s' "$PAGE_TITLE" | html_escape)"
 M="$(printf '%s' "$PAGE_TEXT"  | html_escape)"
 
-EXTRA_HTML=""
-if [[ -n "$CUSTOM_LINES" ]]; then
-    EXTRA_HTML="<ul>"$'\n'
-    while IFS= read -r item; do
-        [[ -n "$item" ]] || continue
-        esc_item="$(printf '%s' "$item" | html_escape)"
-        EXTRA_HTML+="<li>${esc_item}</li>"$'\n'
-    done <<< "$CUSTOM_LINES"
-    EXTRA_HTML+="</ul>"
-fi
-
 mkdir -p "$WEB_ROOT"
 backup "$WEB_ROOT/index.html"
 cat > "$WEB_ROOT/index.html" <<EOF
@@ -348,7 +337,6 @@ cat > "$WEB_ROOT/index.html" <<EOF
 <body>
 <h1>$T</h1>
 <p>$M</p>
-$EXTRA_HTML
 </body>
 </html>
 EOF
@@ -449,10 +437,9 @@ On the Windows machine:
   2. Add this line to C:\\Windows\\System32\\drivers\\etc\\hosts (Notepad as Administrator):
        $SERVER_IP  $DOMAIN${ALIAS:+ $ALIAS}
   3. Run:  ipconfig /flushdns
+     (Or do steps 2 and 3 in PowerShell as Administrator:)
+       Add-Content C:\\Windows\\System32\\drivers\\etc\\hosts "$SERVER_IP  $DOMAIN${ALIAS:+ $ALIAS}"
   4. Open: https://$DOMAIN
 
 Backups of replaced files end in .bak (for example /etc/bind/named.conf.options.bak).
 EOF
-```[cite: 1]
-
-What domain, IP, and page heading/lines do you want to host in your next run?
