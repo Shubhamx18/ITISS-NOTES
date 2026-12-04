@@ -43,7 +43,9 @@ The `serverca` certificate must have:
   DNS:www.abcd.com, DNS:abcd.com, IP:172.30.61.19
   ```
 
-> Without `DNS:www.abcd.com` in the Subject alternative name, the browser shows "Not secure".
+> **Important:** the commonName must be the domain (`www.abcd.com`), **not** `serverca`. The HTTPS_server template builds the Subject alternative name from the commonName, so a wrong commonName gives `DNS:serverca` and the browser shows "Not secure".
+>
+> If the name is wrong: in XCA delete `serverca`, create it again with the correct commonName and Subject alternative name, then export `serverca.crt` and `serverca.key` again (the key too, if you generated a new one) and copy them to Linux.
 
 ---
 
@@ -101,6 +103,20 @@ ssh shubham@172.30.61.19 "ls -lh /home/pki/PKI"
 
 **Expected:** 5 files listed, each larger than 0 bytes.
 
+**4. Check the certificate name:**
+
+```powershell
+ssh shubham@172.30.61.19 "openssl x509 -in /home/pki/PKI/serverca.crt -noout -ext subjectAltName"
+```
+
+**Expected:**
+
+```text
+DNS:www.abcd.com, DNS:abcd.com, IP Address:172.30.61.19
+```
+
+If it shows `DNS:serverca` or any other name, stop. Fix `serverca` in XCA (see the Important note in Requirements), export, copy `serverca.crt` and `serverca.key` again, and repeat this check.
+
 ---
 
 ## Part 3: Run the script on Linux
@@ -127,7 +143,7 @@ sudo ./setup_bind_apache.sh
 | Server IP address | Check it shows `172.30.61.19`, press Enter |
 | Website domain | Type `www.abcd.com` |
 | Folder and file names | Press Enter (defaults) |
-| DNS forwarder | Press Enter |
+| DNS forwarder | Press Enter (it is detected automatically) |
 | Web page heading | Type plain text, for example `Hello Shubham` (no HTML tags) |
 | Web page message | Type any text, or press Enter |
 | `Continue?` | Type `Y` |
