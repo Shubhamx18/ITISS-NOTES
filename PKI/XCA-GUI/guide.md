@@ -13,75 +13,45 @@
 
 > If your values are different, change them everywhere. Never type the `< >` symbols.
 
-**What you need:** XCA on Windows, a Linux server (Ubuntu or Debian) on the same network, and the script `setup_bind_apache.sh`. Check first that `ping 172.30.61.19` works from Windows.
+---
+
+## Requirements
+
+**Machines**
+
+- Windows with XCA installed.
+- Linux server (Ubuntu or Debian) with internet access.
+- Both on the same network, and `ping 172.30.61.19` works from Windows.
+
+**Files**
+
+- The script `setup_bind_apache.sh`.
+
+**Certificates (already created in XCA)**
+
+| Certificate | Requirement |
+|---|---|
+| `rootca` | Self-signed CA |
+| `subca` | CA, signed by `rootca` |
+| `serverca` | End entity, signed by `subca` |
+
+The `serverca` certificate must have:
+
+- commonName: `www.abcd.com`
+- Subject alternative name:
+  ```text
+  DNS:www.abcd.com, DNS:abcd.com, IP:172.30.61.19
+  ```
+
+> Without `DNS:www.abcd.com` in the Subject alternative name, the browser shows "Not secure".
 
 ---
 
-## Part 1: Create the certificates in XCA (Windows)
-
-### 1.1 Create a database
-
-1. Open XCA.
-2. Click **File → New Database**.
-3. Choose a file name (for example `pki.xdb`), save it, and set a password.
-
-### 1.2 Create `rootca` (the Root CA)
-
-1. Go to the **Certificates** tab and click **New Certificate**.
-2. **Source** tab:
-   - Signing: **Create a self signed certificate** (signed by itself).
-   - Template for the new certificate: **[default] CA**, then click **Apply all**.
-3. **Subject** tab:
-   - Internal name: `rootca`
-   - commonName: `rootca`
-   - Click **Generate a new key** → keep **RSA 2048 bit** → **Create**.
-4. **Extensions** tab: Type must be **Certification Authority**.
-5. Click **OK**.
-
-### 1.3 Create `subca` (the Intermediate CA)
-
-1. **Certificates** tab → **New Certificate**.
-2. **Source** tab:
-   - Signing: **Use this Certificate for signing** → select `rootca`.
-   - Template: **[default] CA**, then click **Apply all**.
-3. **Subject** tab:
-   - Internal name: `subca`
-   - commonName: `subca`
-   - Click **Generate a new key** → **Create**.
-4. **Extensions** tab: Type must be **Certification Authority**.
-5. Click **OK**.
-
-### 1.4 Create `serverca` (the website certificate)
-
-1. **Certificates** tab → **New Certificate**.
-2. **Source** tab:
-   - Signing: **Use this Certificate for signing** → select `subca`.
-   - Template: **[default] HTTPS_server**, then click **Apply all**.
-3. **Subject** tab:
-   - Internal name: `serverca`
-   - commonName: `www.abcd.com`
-   - Click **Generate a new key** → **Create**.
-4. **Extensions** tab:
-   - Type: **End Entity**.
-   - In **Subject alternative name**, type this on one line:
-     ```text
-     DNS:www.abcd.com, DNS:abcd.com, IP:172.30.61.19
-     ```
-5. Click **OK**.
-
-You should now see 3 certificates: `rootca`, `subca` and `serverca` (the last two shown under their parents).
-
-> The Subject alternative name must contain `DNS:www.abcd.com`. Without it the browser shows "Not secure".
-
----
-
-## Part 2: Export the files from XCA
+## Part 1: Export the files from XCA
 
 Create a new empty folder on Windows (for example `C:\Users\shubham\Documents\pki`) and save all files there.
 
-### 2.1 Export the 3 certificates
-
-For each one: **Certificates** tab → select it → **Export** → Export Format **PEM (*.crt)**.
+**1. Export the 3 certificates.** For each one: **Certificates** tab → select it → **Export** → format **PEM (*.crt)**.
 
 | Select | Save as |
 |---|---|
@@ -89,17 +59,9 @@ For each one: **Certificates** tab → select it → **Export** → Export Forma
 | `subca` | `subca.crt` |
 | `serverca` | `serverca.crt` |
 
-### 2.2 Export the private key
+**2. Export the private key.** **Private Keys** tab → select `serverca` → **Export** → format **Private Key PEM** → **encryption OFF** (leave "Export the private key encrypted" unchecked) → save as `serverca.key`.
 
-1. Go to the **Private Keys** tab and select the key named `serverca`.
-2. Click **Export**.
-3. Export Format: **Private Key PEM (*.pem)**.
-4. Make sure **Export the private key encrypted** is **unchecked** (encryption OFF).
-5. Save as `serverca.key`.
-
-### 2.3 Add the script
-
-Copy `setup_bind_apache.sh` into the same folder.
+**3. Add the script.** Copy `setup_bind_apache.sh` into the same folder.
 
 The folder must contain exactly these 5 files:
 
@@ -111,11 +73,11 @@ serverca.key
 setup_bind_apache.sh
 ```
 
-> In Windows File Explorer, turn on **View → Show → File name extensions** and check that no file is named like `serverca.crt.crt` or `serverca.key.pem`.
+> In File Explorer, turn on **View → Show → File name extensions** and check that no file is named like `serverca.crt.crt` or `serverca.key.pem`.
 
 ---
 
-## Part 3: Copy the files to Linux
+## Part 2: Copy the files to Linux
 
 Open PowerShell in your folder (File Explorer → click the address bar → type `powershell` → Enter), then run these 3 commands one by one.
 
@@ -141,7 +103,7 @@ ssh shubham@172.30.61.19 "ls -lh /home/pki/PKI"
 
 ---
 
-## Part 4: Run the script on Linux
+## Part 3: Run the script on Linux
 
 **1. Log in to Linux** (from PowerShell):
 
@@ -190,9 +152,9 @@ exit
 
 ---
 
-## Part 5: Trust the certificates on Windows (certmgr)
+## Part 4: Trust the certificates on Windows (certmgr)
 
-### 5.1 Import `rootca.crt`
+### 4.1 Import `rootca.crt`
 
 1. Press `Windows + R`, type `certmgr.msc`, press Enter.
 2. Expand **Trusted Root Certification Authorities** and right-click **Certificates**.
@@ -201,7 +163,7 @@ exit
 5. Choose **Place all certificates in the following store**. It must show **Trusted Root Certification Authorities**. Click **Next → Finish**.
 6. If Windows shows a security warning, click **Yes**.
 
-### 5.2 Import `subca.crt`
+### 4.2 Import `subca.crt`
 
 1. In `certmgr.msc`, expand **Intermediate Certification Authorities** and right-click **Certificates**.
 2. Click **All Tasks → Import** → **Next**.
@@ -210,7 +172,7 @@ exit
 
 ---
 
-## Part 6: Add the hosts entry (System32)
+## Part 5: Add the hosts entry (System32)
 
 This file needs Administrator rights.
 
@@ -236,7 +198,7 @@ Get-Content C:\Windows\System32\drivers\etc\hosts
 
 ---
 
-## Part 7: Test in the browser
+## Part 6: Test in the browser
 
 1. **Close all browser windows**, then open the browser again.
 2. Go to `https://www.abcd.com`.
